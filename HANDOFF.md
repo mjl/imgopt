@@ -66,7 +66,7 @@ The script lives in this session's outputs as `imgopt.sh`. A copy of the previou
 
 &#91;embedded content: imgopt.sh flow · main process, then per-file workers\]
 
-The main process parses options, finds images and starts parallel workers by re-running the script with a hidden `--_worker` flag. Settings are passed as positional arguments, so adding an option means updating the `--_worker` line and the `xargs` call together.
+The main process parses options, finds images and starts parallel workers by re-running the script with a hidden `--_worker` flag. Settings reach the workers as exported environment variables; a new option must be added to the `export` line in main.
 
 A worker never writes a user's file unless the result is smaller and passes the `-s` threshold. Converted files are written under a temporary name and renamed only when complete. Each worker prints one tab-separated `RESULT` line per file, which `awk` turns into the progress lines and the final summary.
 
@@ -94,10 +94,10 @@ Still to check on a real Mac, starting with `-n` on a few sample files:
 Known limitations:
 
 - **Lossy `-b` doesn't compare at equal quality.** `-q 80` means something slightly different to each encoder, and AVIF tends to win while looking a bit softer.
-- **Stripping metadata loses the rotation tag.** Phone photos can display sideways unless you use `-k`.
+- **Rotated JPEGs keep all their metadata** (including GPS), since stripping it would lose the rotation tag. PNG `eXIf` rotation isn't checked.
 - **No jpegli out of the box.** Lossy JPEG uses jpegoptim unless the user builds `cjpegli` from google/jpegli.
 - **No fallback when the winning format's file name is taken.** If `photo.avif` already exists, the script warns and keeps only the in-place result instead of trying the next-best format.
-- **The savings summary assumes `--replace`.** Without it, the original stays as well, so disk usage doesn't actually drop by the amount shown.
+- **The savings summary counts converted copies as savings.** Without `--replace` it adds a line saying how many originals (and bytes) are still kept.
 - **svgcleaner and Guetzli were dropped.** svgo alone handles SVG; jpegli supersedes Guetzli.
 
 Possible next steps, roughly by value:
@@ -105,5 +105,5 @@ Possible next steps, roughly by value:
 1. Run the Mac checklist above and fix any flags the real tools reject.
 2. Add an optional jpegli build to `--install` (clone google/jpegli, build with cmake, copy `cjpegli` into PATH).
 3. Compare formats at equal quality: search each encoder's quality setting until a perceptual score matches (ssimulacra2 or butteraugli). This is the point where a Python rewrite pays off.
-4. Keep the rotation when stripping: apply it to the pixels, or keep just that tag, using exiftool.
+4. Keep only the rotation tag when stripping (exiftool), instead of keeping all metadata of rotated JPEGs.
 5. Add a Finder Quick Action or Shortcuts wrapper for drag-and-drop.

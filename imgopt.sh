@@ -11,7 +11,10 @@
 set -u
 export PATH="/opt/local/bin:/opt/local/sbin:$PATH"
 
-LOSSY=0; QUALITY=80; MAX=0; KEEP=0; JOBS=""; ALSO=""; DRY=0; INSTALL=0; BEST=""; REPLACE=0; MINSAVE=0; EXCLUDE=""
+# defaults; worker processes get the final settings through the environment
+if [ "${1:-}" != "--_worker" ]; then
+  LOSSY=0; QUALITY=80; MAX=0; KEEP=0; JOBS=""; ALSO=""; DRY=0; INSTALL=0; BEST=""; REPLACE=0; MINSAVE=0; EXCLUDE=""
+fi
 
 usage() {
   local b="" r="" me; me=$(basename "$0")
@@ -53,6 +56,8 @@ ${b}Examples${r}
 
 Without -l, --best converts only losslessly (e.g. JPEG -> JXL, ~20% smaller).
 With -l, quality scales differ per encoder; check results before --replace.
+Short flags can be bundled (-nl), values given as --opt=value. Exit status
+is 1 if a file couldn't be written or a path doesn't exist.
 EOF
   exit "${1:-0}"
 }
@@ -137,7 +142,9 @@ do_install() {
 
 # ------------------------------------------------------------- conversion --
 # encode_to SRC SRCEXT FMT OUT — lossless unless LOSSY=1; returns 1 if the
-# conversion isn't possible (e.g. JPEG -> AVIF without -l).
+# conversion isn't possible (e.g. JPEG -> AVIF without -l). For a lossless
+# JPEG -> JXL transcode SRC must already be stripped of unwanted metadata:
+# cjxl can't strip it and still allow reconstructing the JPEG.
 encode_to() {
   local src="$1" sext="$2" fmt="$3" out="$4" speed=6 effort=7
   [ "$MAX" = 1 ] && speed=3 && effort=9
@@ -167,11 +174,13 @@ encode_to() {
       fi ;;
     jxl)
       have cjxl || return 1
-      if [ "$sext" = jpg ] || [ "$sext" = jpeg ]; then
-        if [ "$LOSSY" = 1 ]; then cjxl --lossless_jpeg=0 -q "$QUALITY" -e "$effort" "$src" "$out" >/dev/null 2>&1
-        else cjxl --lossless_jpeg=1 -e "$effort" "$src" "$out" >/dev/null 2>&1; fi
-      elif [ "$LOSSY" = 1 ]; then cjxl -q "$QUALITY" -e "$effort" "$src" "$out" >/dev/null 2>&1
-      else cjxl -d 0 -e "$effort" "$src" "$out" >/dev/null 2>&1; fi ;;
+      local strip=""; [ "$KEEP" = 0 ] && strip="-x strip=exif -x strip=xmp"
+      # shellcheck disable=SC2086
+      if [ "$sext" = jpg ]; then
+        if [ "$LOSSY" = 1 ]; then cjxl --lossless_jpeg=0 $strip -q "$QUALITY" -e "$effort" "$src" "$out"
+        else cjxl --lossless_jpeg=1 -e "$effort" "$src" "$out"; fi
+      elif [ "$LOSSY" = 1 ]; then cjxl $strip -q "$QUALITY" -e "$effort" "$src" "$out"
+      else cjxl $strip -d 0 -e "$effort" "$src" "$out"; fi >/dev/null 2>&1 ;;
     *) return 1 ;;
   esac
   [ -s "$out" ]
@@ -183,7 +192,7 @@ trash_file() {
   local d="$HOME/.Trash" n; n=$(basename "$1")
   [ -d "$d" ] || { warn "no Trash folder, keeping $1"; return 1; }
   [ -e "$d/$n" ] && n="${n%.*} $(date +%H%M%S)-$$.${n##*.}"
-  mv "$1" "$d/$n"
+  mv "$1" "$d/$n" || { warn "could not move $1 to the Trash"; return 1; }
 }
 
 # place_new SRC TARGET — copy SRC to TARGET unless TARGET exists. The name is
@@ -223,61 +232,85 @@ jpeg_orientation() {
 }
 
 # ---------------------------------------------------------------- one file --
-# Runs in a worker process. Prints "RESULT<TAB>before<TAB>after<TAB>path".
+# consider CANDIDATE — make it the new $best if it is non-empty and smaller
+# (works on optimize_one's best/bestsize)
+consider() {
+  local s
+  [ -s "$1" ] || return 0
+  s=$(size "$1")
+  [ "$s" -lt "$bestsize" ] && mv -f "$1" "$best" && bestsize=$s
+  return 0
+}
+
+# write_in_place SRC DEST — overwrite DEST's contents (keeps permissions,
+# xattrs, hard links). Ctrl-C is held back until the copy is complete, so
+# DEST is never left half-written.
+write_in_place() {
+  local rc
+  CRITICAL=1
+  ( trap '' INT TERM; cat "$1" > "$2" ) 2>/dev/null; rc=$?
+  CRITICAL=0
+  [ "$SIGNALLED" != 0 ] && worker_exit "$SIGNALLED"
+  return $rc
+}
+
+# optimize_one FILE — runs in a worker process. Prints one line per file:
+# RESULT<TAB>before<TAB>after<TAB>path<TAB>note<TAB>kept, where "kept" is the
+# size of an original left next to its converted copy (0 if none).
+# Returns 1 if a file couldn't be written.
 optimize_one() {
-  local f="$1" ext tmp best before after
+  local f="$1" ext tmp best bestsize before after src rc=0
   ext=$(printf '%s' "${f##*.}" | tr '[:upper:]' '[:lower:]')
-  case "$ext" in png|jpg|jpeg|gif|svg) ;; *) return 0 ;; esac
+  [ "$ext" = jpeg ] && ext=jpg
+  case "$ext" in png|jpg|gif|svg) ;; *) return 0 ;; esac
   before=$(size "$f")
   [ "$before" -gt 0 ] || return 0
   # stripping EXIF from a rotated JPEG (phone photos) would show it sideways:
   # keep its metadata (here and in encode_to, via dynamic scope)
   local KEEP=$KEEP o
-  if [ "$KEEP" = 0 ] && { [ "$ext" = jpg ] || [ "$ext" = jpeg ]; }; then
+  if [ "$KEEP" = 0 ] && [ "$ext" = jpg ]; then
     o=$(jpeg_orientation "$f")
     [ -n "$o" ] && [ "$o" != 1 ] && KEEP=1
   fi
   tmp=$(mktemp -d "${TMPDIR:-/tmp}/imgopt.XXXXXX") || return 1
   TMPD=$tmp   # removed by the worker's trap if interrupted
   best="$tmp/best.$ext"
-  cp "$f" "$best"
-
-  # keep candidate $1 if it is non-empty and smaller than the current best
-  consider() { [ -s "$1" ] && [ "$(size "$1")" -lt "$(size "$best")" ] && mv -f "$1" "$best"; return 0; }
+  cp "$f" "$best" || { rm -rf "$tmp"; warn "cannot read $f"; return 1; }
+  bestsize=$before
 
   case "$ext" in
     png)
       if [ "$LOSSY" = 1 ] && have pngquant; then
         local qmin=$((QUALITY - 20)); [ $qmin -lt 0 ] && qmin=0
         local strip=""; [ "$KEEP" = 0 ] && strip="--strip"
+        # shellcheck disable=SC2086
         pngquant --quality="$qmin-$QUALITY" --speed 1 $strip --skip-if-larger \
           --force --output "$tmp/q.png" -- "$best" 2>/dev/null && consider "$tmp/q.png"
       fi
       if have oxipng; then
         local oargs="-o 4"; [ "$MAX" = 1 ] && oargs="-o max --zopfli"
-        local ostrip="--strip safe"; [ "$KEEP" = 1 ] && ostrip=""
+        [ "$KEEP" = 0 ] && oargs="$oargs --strip safe"
         # shellcheck disable=SC2086
-        oxipng $oargs $ostrip --alpha -q --out "$tmp/o.png" "$best" 2>/dev/null && consider "$tmp/o.png"
+        oxipng $oargs --alpha -q --out "$tmp/o.png" "$best" 2>/dev/null && consider "$tmp/o.png"
       fi
       ;;
-    jpg|jpeg)
-      local copy="icc"; [ "$KEEP" = 1 ] && copy="all"   # strip EXIF etc., keep colour profile
+    jpg)
+      local copy="icc" jstrip="--strip-com --strip-exif --strip-iptc --strip-xmp"
+      [ "$KEEP" = 1 ] && copy="all" && jstrip=""   # default: strip EXIF etc., keep colour profile
       if [ "$LOSSY" = 1 ]; then
         if have cjpegli && cjpegli "$best" "$tmp/l.jpg" -q "$QUALITY" >/dev/null 2>&1; then
           consider "$tmp/l.jpg"
         elif have jpegoptim; then
-          local js="--strip-com --strip-exif --strip-iptc --strip-xmp"; [ "$KEEP" = 1 ] && js=""
           # shellcheck disable=SC2086
-          jpegoptim -q --max="$QUALITY" $js --stdout "$best" > "$tmp/l.jpg" 2>/dev/null && consider "$tmp/l.jpg"
+          jpegoptim -q --max="$QUALITY" $jstrip --stdout "$best" > "$tmp/l.jpg" 2>/dev/null && consider "$tmp/l.jpg"
         fi
       fi
       if have jpegtran; then
         jpegtran -copy "$copy" -optimize -progressive -outfile "$tmp/p.jpg" "$best" 2>/dev/null && consider "$tmp/p.jpg"
         jpegtran -copy "$copy" -optimize -outfile "$tmp/b.jpg" "$best" 2>/dev/null && consider "$tmp/b.jpg"
       elif have jpegoptim; then
-        local js="--strip-com --strip-exif --strip-iptc --strip-xmp"; [ "$KEEP" = 1 ] && js=""
         # shellcheck disable=SC2086
-        jpegoptim -q $js --all-progressive --stdout "$best" > "$tmp/p.jpg" 2>/dev/null && consider "$tmp/p.jpg"
+        jpegoptim -q $jstrip --all-progressive --stdout "$best" > "$tmp/p.jpg" 2>/dev/null && consider "$tmp/p.jpg"
       fi
       ;;
     gif)
@@ -295,14 +328,17 @@ optimize_one() {
       fi
       ;;
   esac
+  after=$bestsize
 
-  after=$(size "$best")
+  # Conversions start from the original when lossy (no double re-encoding),
+  # else from the lossless-optimized copy (already stripped of metadata).
+  src=$f; [ "$LOSSY" = 0 ] && src=$best
 
-  # --best: try other formats (from the original file), remember the smallest
+  # --best: try other formats, remember the smallest
   local win="" winsize="$after" winext="" fmt cs target=""
   if [ -n "$BEST" ] && [ "$ext" != svg ]; then
-    for fmt in $(printf '%s' "$BEST" | tr ',' ' '); do
-      encode_to "$f" "$ext" "$fmt" "$tmp/c.$fmt" 2>/dev/null || continue
+    for fmt in $BEST; do
+      encode_to "$src" "$ext" "$fmt" "$tmp/c.$fmt" 2>/dev/null || continue
       cs=$(size "$tmp/c.$fmt")
       if [ "$cs" -lt "$winsize" ]; then win="$tmp/c.$fmt"; winsize=$cs; winext=$fmt; fi
     done
@@ -315,70 +351,97 @@ optimize_one() {
     fi
   fi
 
+  # --also: extra copies in other formats (lossless where possible, else lossy
+  # at -q); existing files are never overwritten
+  local extras=""
+  if [ -n "$ALSO" ] && [ "$DRY" = 0 ] && [ "$ext" != svg ]; then
+    for fmt in $ALSO; do
+      [ -e "${f%.*}.$fmt" ] && continue
+      { encode_to "$src" "$ext" "$fmt" "$tmp/a.$fmt" ||
+        LOSSY=1 encode_to "$f" "$ext" "$fmt" "$tmp/a.$fmt"; } 2>/dev/null \
+        && extras="$extras $fmt"
+    done
+  fi
+
   # apply the --min-saving threshold
   local note=""
   if [ -n "$win" ] && ! enough "$before" "$winsize"; then
     win=""
   fi
   if [ "$after" -lt "$before" ] && ! enough "$before" "$after"; then
-    note="  (only $(pct "$before" "$after")% < ${MINSAVE}%, untouched)"
+    note="(only $(pct "$before" "$after")% < ${MINSAVE}%, untouched)"
     after=$before
   fi
   # --replace: the original goes to the Trash as it was, not re-encoded
   [ -n "$win" ] && [ "$REPLACE" = 1 ] && after=$before
 
-  if [ "$after" -lt "$before" ] && [ "$DRY" = 0 ]; then
-    # overwrite in place (keeps permissions, xattrs, hard links); ignore Ctrl-C
-    # meanwhile so the file is never left half-written
-    trap '' INT TERM
-    cat "$best" > "$f" || { warn "failed to write $f"; after=$before; }
-    trap 'rm -rf "$TMPD"; exit 130' INT TERM
-  fi
-
-  if [ -n "$win" ] && [ "$DRY" = 0 ]; then
-    place_new "$win" "$target"
-    case $? in
-      0) [ "$REPLACE" = 1 ] && trash_file "$f" ;;
-      1) warn "$target exists, not overwriting (would be $winsize bytes)"; win="" ;;
-      *) warn "failed to write $target"; win="" ;;
-    esac
+  if [ "$DRY" = 0 ]; then
+    if [ "$after" -lt "$before" ] && ! write_in_place "$best" "$f"; then
+      warn "failed to write $f"; after=$before; rc=1
+    fi
+    if [ -n "$win" ]; then
+      place_new "$win" "$target"
+      case $? in
+        0) ;;
+        1) warn "$target exists, not overwriting (would be $winsize bytes)"; win="" ;;
+        *) warn "failed to write $target"; win=""; rc=1 ;;
+      esac
+    fi
+    for fmt in $extras; do
+      place_new "$tmp/a.$fmt" "${f%.*}.$fmt"
+      [ $? -ge 2 ] && { warn "failed to write ${f%.*}.$fmt"; rc=1; }
+    done
   fi
 
   if [ -n "$win" ]; then
-    [ "$after" -lt "$before" ] && note="; original $(pct "$before" "$after")% smaller in place"
-    printf 'RESULT\t%s\t%s\t%s  [%s -> %s: %s%s]\n' "$before" "$winsize" "$f" "$ext" "$winext" "${target##*/}" "$note"
+    local kept=$after
+    if [ "$REPLACE" = 1 ]; then
+      kept=0
+      [ "$DRY" = 0 ] && ! trash_file "$f" && { kept=$after; rc=1; }
+    fi
+    note="[$ext -> $winext: ${target##*/}]"
+    [ "$after" -lt "$before" ] && note="$note, original $(pct "$before" "$after")% smaller in place"
+    printf 'RESULT\t%s\t%s\t%s\t%s\t%s\n' "$before" "$winsize" "$f" "$note" "$kept"
   else
-    printf 'RESULT\t%s\t%s\t%s%s\n' "$before" "$after" "$f" "$note"
-  fi
-
-  # --also: extra copies in other formats (lossless where possible, else lossy
-  # at -q); existing files are never overwritten
-  if [ -n "$ALSO" ] && [ "$DRY" = 0 ] && [ "$ext" != svg ] && [ -e "$f" ]; then
-    for fmt in $(printf '%s' "$ALSO" | tr ',' ' '); do
-      [ -e "${f%.*}.$fmt" ] && continue
-      { encode_to "$f" "$ext" "$fmt" "$tmp/a.$fmt" ||
-        LOSSY=1 encode_to "$f" "$ext" "$fmt" "$tmp/a.$fmt"; } 2>/dev/null \
-        && place_new "$tmp/a.$fmt" "${f%.*}.$fmt"
-    done
+    printf 'RESULT\t%s\t%s\t%s\t%s\t0\n' "$before" "$after" "$f" "$note"
   fi
   rm -rf "$tmp"
+  return $rc
 }
 
 # ------------------------------------------------------------ worker mode --
+worker_exit() { rm -rf "$TMPD"; exit "$1"; }
+on_signal() { SIGNALLED=$1; [ "$CRITICAL" = 1 ] || worker_exit "$1"; }
 if [ "${1:-}" = "--_worker" ]; then
-  LOSSY=$2 QUALITY=$3 MAX=$4 KEEP=$5 ALSO=$6 DRY=$7 BEST=$8 REPLACE=$9 MINSAVE=${10}; shift 10
-  TMPD=""
-  trap 'rm -rf "$TMPD"; exit 130' INT TERM
-  for f in "$@"; do optimize_one "$f"; done
-  exit 0
+  shift
+  TMPD="" CRITICAL=0 SIGNALLED=0 status=0
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
+  for f in "$@"; do optimize_one "$f" || status=1; done
+  exit $status
 fi
 
 # ------------------------------------------------------------------- main --
-[ $# -eq 0 ] && suggest
-paths=()
+# formats LIST — normalize a comma-separated format list to space-separated
+formats() { printf '%s' "$1" | tr 'A-Z,' 'a-z ' | sed 's/jpeg-*xl/jxl/g'; }
 # options that take a value: fail cleanly if it's missing
 needval() { [ $# -ge 2 ] && [ -n "$2" ] || { warn "$1 needs a value"; exit 1; }; }
+
+[ $# -eq 0 ] && suggest
+paths=()
 while [ $# -gt 0 ]; do
+  case "$1" in
+    --*=*)          # --opt=value -> --opt value
+      case "${1%%=*}" in
+        --quality|--jobs|--also|--best|--exclude|--min-saving) set -- "${1%%=*}" "${1#*=}" "${@:2}" ;;
+        *) warn "${1%%=*} takes no value"; exit 1 ;;
+      esac ;;
+    -[a-z][a-z]*)   # bundled short flags: -nl -> -n -l
+      case "${1#-}" in
+        *[!a-z]*) ;;
+        *) set -- $(printf '%s' "${1#-}" | sed 's/./-& /g') "${@:2}" ;;
+      esac ;;
+  esac
   case "$1" in
     -q|--quality|-j|--jobs|-a|--also|-b|--best|-x|--exclude|-s|--min-saving) needval "$@" ;;
   esac
@@ -388,26 +451,29 @@ while [ $# -gt 0 ]; do
     -m|--max)       MAX=1 ;;
     -k|--keep-meta) KEEP=1 ;;
     -j|--jobs)      JOBS="$2"; shift ;;
-    -a|--also)      ALSO="$2"; shift ;;
+    -a|--also)      ALSO="$ALSO,$2"; shift ;;
     -n|--dry-run)   DRY=1 ;;
-    -b|--best)      BEST="$2"; shift ;;
+    -b|--best)      BEST="$BEST,$2"; shift ;;
     --replace)      REPLACE=1 ;;
     -x|--exclude)   EXCLUDE="$EXCLUDE,$2"; shift ;;
     -s|--min-saving) MINSAVE="$2"; shift ;;
     --install)      INSTALL=1 ;;
     -h|--help)      usage 0 ;;
     --)             shift; paths+=("$@"); break ;;
-    -*)             warn "unknown option $1"; usage 1 ;;
+    -?*)            warn "unknown option $1"; usage 1 ;;
     *)              paths+=("$1") ;;
   esac
   shift
 done
-case "$QUALITY" in *[!0-9]*) warn "quality must be 0-100"; exit 1 ;; esac
+case "$QUALITY" in ''|*[!0-9]*) warn "quality must be 0-100"; exit 1 ;; esac
+QUALITY=$((10#$QUALITY))
 [ "$QUALITY" -le 100 ] || { warn "quality must be 0-100"; exit 1; }
 case "$MINSAVE" in *[!0-9.]*|*.*.*|.) warn "min-saving must be a percentage, 0-100"; exit 1 ;; esac
 awk -v m="$MINSAVE" 'BEGIN { exit !(m <= 100) }' || { warn "min-saving must be 0-100"; exit 1; }
 [ -z "$JOBS" ] && JOBS=$(sysctl -n hw.ncpu 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)
-case "$JOBS" in *[!0-9]*|0) warn "jobs must be a positive number"; exit 1 ;; esac
+case "$JOBS" in *[!0-9]*) warn "jobs must be a positive number"; exit 1 ;; esac
+JOBS=$((10#$JOBS))
+[ "$JOBS" -gt 0 ] || { warn "jobs must be a positive number"; exit 1; }
 
 if [ "$INSTALL" = 1 ]; then
   do_install || exit 1
@@ -415,32 +481,40 @@ if [ "$INSTALL" = 1 ]; then
   echo
 fi
 [ ${#paths[@]} -eq 0 ] && usage 1
-# normalize --best: expand "all", drop "-fmt" entries and --exclude, dedupe
+
+# --best: expand "all", drop "-fmt" entries and --exclude, dedupe
 if [ -n "$BEST" ] || [ -n "$EXCLUDE" ]; then
   [ -z "$BEST" ] && BEST="all"   # -x alone implies --best all
-  inc=""; exc=" "
-  for t in $(printf '%s,%s' "$BEST" "$(printf '%s' "$EXCLUDE" | sed 's/\([^,][^,]*\)/-\1/g')" \
-             | tr 'A-Z' 'a-z' | sed 's/jpegxl/jxl/g; s/jpeg-xl/jxl/g' | tr ',' ' '); do
+  inc="" exc=" "
+  for t in $(formats "$BEST"); do
     case "$t" in
-      all)                 inc="$inc avif webp jxl" ;;
-      avif|webp|jxl)       inc="$inc $t" ;;
-      -avif|-webp|-jxl)    exc="$exc${t#-} " ;;
+      all)              inc="$inc avif webp jxl" ;;
+      avif|webp|jxl)    inc="$inc $t" ;;
+      -avif|-webp|-jxl) exc="$exc${t#-} " ;;
       *) warn "unknown format '$t' (use avif, webp, jxl, all)"; exit 1 ;;
+    esac
+  done
+  for t in $(formats "$EXCLUDE"); do
+    case "$t" in
+      avif|webp|jxl) exc="$exc$t " ;;
+      *) warn "unknown format '$t' (use avif, webp, jxl)"; exit 1 ;;
     esac
   done
   BEST=""
   for t in $inc; do
     case "$exc" in *" $t "*) continue ;; esac
-    case ",$BEST," in *",$t,"*) continue ;; esac
-    BEST="${BEST:+$BEST,}$t"
+    case " $BEST " in *" $t "*) continue ;; esac
+    BEST="${BEST:+$BEST }$t"
   done
   [ -z "$BEST" ] && { warn "--best: nothing left after exclusions"; exit 1; }
 fi
 [ "$REPLACE" = 1 ] && [ -z "$BEST" ] && { warn "--replace needs --best"; exit 1; }
-ALSO=$(printf '%s' "$ALSO" | tr 'A-Z' 'a-z' | sed 's/jpeg-*xl/jxl/g')
-for t in $(printf '%s' "$ALSO" | tr ',' ' '); do
+list=""
+for t in $(formats "$ALSO"); do
   case "$t" in avif|webp|jxl) ;; *) warn "unknown --also format '$t' (use avif, webp, jxl)"; exit 1 ;; esac
+  case " $list " in *" $t "*) ;; *) list="${list:+$list }$t" ;; esac
 done
+ALSO=$list
 
 # absolute path to this script, for the worker processes
 case "$0" in /*) SELF=$0 ;; *) SELF="$PWD/$0" ;; esac
@@ -454,20 +528,29 @@ for t in oxipng:PNG jpegtran:JPEG gifsicle:GIF svgo:SVG; do
   have "${t%%:*}" || warn "${t%%:*} not found, ${t#*:} files will be skipped (run: $(basename "$0") --install)"
 done
 
+export LOSSY QUALITY MAX KEEP ALSO DRY BEST REPLACE MINSAVE
+set -o pipefail
 # (symlinks are not followed; .git, node_modules and Trash folders are skipped)
 find "${paths[@]}" \( -type d \( -name .git -o -name node_modules -o -name .Trash \) -prune \) -o \
     -type f \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.gif' -o -iname '*.svg' \) \
     ! -name '*.imgopt-tmp' -print0 \
-  | xargs -0 -n 4 -P "$JOBS" /bin/bash "$SELF" --_worker "$LOSSY" "$QUALITY" "$MAX" "$KEEP" "$ALSO" "$DRY" "$BEST" "$REPLACE" "$MINSAVE" \
-  | awk -F '\t' '
+  | xargs -0 -n 4 -P "$JOBS" /bin/bash "$SELF" --_worker \
+  | awk -F '\t' -v dry="$DRY" '
       $1 == "RESULT" {
-        b = $2; a = $3; p = $4
-        n++; tb += b; ta += a
+        b = $2; a = $3; p = $4; note = $5
+        n++; tb += b; ta += a; kept += $6; if ($6 > 0) nkept++
         sub(/^\.\//, "", p)
+        if (note != "") p = p "  " note
         if (a < b) printf "%6.1f%%  %8d -> %8d  %s\n", (b - a) * 100 / b, b, a, p
         else       printf "    --   %8d             %s\n", b, p
       }
       END {
-        if (n) printf "\n%d files, %d -> %d bytes, saved %d bytes (%.1f%%)\n", n, tb, ta, tb - ta, (tb ? (tb - ta) * 100 / tb : 0)
-        else print "no images found"
+        if (!n) { print "no images found"; exit }
+        printf "\n%d files, %d -> %d bytes, %s %d bytes (%.1f%%)\n", n, tb, ta,
+          (dry ? "would save" : "saved"), tb - ta, (tb ? (tb - ta) * 100 / tb : 0)
+        if (nkept) printf "%d originals (%d bytes) %s kept next to their converted copies; --replace moves them to the Trash\n",
+          nkept, kept, (dry ? "would be" : "are")
       }'
+status=$?
+[ "$status" -ge 128 ] && exit "$status"
+[ "$status" = 0 ] || exit 1
