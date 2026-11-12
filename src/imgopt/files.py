@@ -2,18 +2,17 @@
 
 import os
 import shutil
-import subprocess
-import time
 from collections.abc import Callable, Iterator
 from enum import Enum
 from pathlib import Path
+
+from send2trash import send2trash
 
 from imgopt.report import warn
 
 IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".gif", ".svg"}
 SKIP_DIRS = {".git", "node_modules", ".Trash"}
 TMP_SUFFIX = ".imgopt-tmp"
-TRASH_TOOL = "/usr/bin/trash"   # macOS 15+
 
 
 def find_images(roots: list[str]) -> tuple[list[str], bool]:
@@ -91,20 +90,10 @@ def place_new(src: Path, target: Path) -> Placed:
 
 
 def trash(path: Path) -> bool:
-    """Move PATH to the macOS Trash (recoverable)."""
-    if os.access(TRASH_TOOL, os.X_OK):
-        if subprocess.run([TRASH_TOOL, str(path)], stderr=subprocess.DEVNULL).returncode == 0:
-            return True
-    trash_dir = Path.home() / ".Trash"
-    if not trash_dir.is_dir():
-        warn(f"no Trash folder, keeping {path}")
-        return False
-    dest = trash_dir / path.name
-    if dest.exists():
-        dest = trash_dir / f"{path.stem} {time.strftime('%H%M%S')}-{os.getpid()}{path.suffix}"
+    """Move PATH to the Trash (recoverable, with Finder's "Put Back")."""
     try:
-        shutil.move(path, dest)
+        send2trash(path)
         return True
-    except OSError:
-        warn(f"could not move {path} to the Trash")
+    except OSError as e:
+        warn(f"could not move {path} to the Trash: {e}")
         return False

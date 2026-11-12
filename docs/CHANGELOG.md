@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.1 — 2026-11-12
+
+### Changed
+- Moving originals to the Trash (`--replace`) uses Send2Trash with macOS's own Trash API instead of `/usr/bin/trash` with a manual `~/.Trash` fallback. Files on other volumes go to that volume's Trash, name clashes are handled, and Finder's "Put Back" works.
+- EXIF orientation is read and written with exiv2 instead of Pillow plus hand-written JPEG segment code. Output is unchanged apart from a few bytes; Pillow is now only needed for the tests.
+
+### Fixed
+- Piping the output into e.g. `head` could still print a BrokenPipeError at exit.
+
 ## 0.3.0 — 2026-11-12
 
 ### Changed

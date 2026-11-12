@@ -1,5 +1,6 @@
 """Smoke test with the real tools; skipped where they aren't installed."""
 
+import os
 import struct
 import subprocess
 import zlib
@@ -69,17 +70,16 @@ def test_lossless_and_conversion(tmp_path, capsys):
 
 
 def test_lossy_replace(tmp_path, capsys, monkeypatch):
-    home = tmp_path / "home"
-    (home / ".Trash").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr("imgopt.files.TRASH_TOOL", str(tmp_path / "none"))
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr("imgopt.files.send2trash", lambda path: os.replace(path, trash / Path(path).name))
     d = tmp_path / "img"
     d.mkdir()
     jpg(d / "b.jpg")
     original = (d / "b.jpg").read_bytes()
     assert main(["-l", "-b", "all", "--replace", str(d)]) == 0
     assert not (d / "b.jpg").exists()
-    assert (home / ".Trash/b.jpg").read_bytes() == original
+    assert (trash / "b.jpg").read_bytes() == original
     (winner,) = d.iterdir()
     assert winner.suffix in (".avif", ".webp", ".jxl")
     assert decodes(winner, tmp_path)

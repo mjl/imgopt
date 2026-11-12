@@ -1,5 +1,6 @@
 import io
 import json
+import os
 import struct
 import sys
 from pathlib import Path
@@ -84,10 +85,9 @@ def stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stubs:
     monkeypatch.setattr(tools, "EXTRA_PATH", ())
     monkeypatch.setenv("PATH", str(bin_dir))
     monkeypatch.setenv("STUB_LOG", str(tmp_path / "calls.log"))
-    home = tmp_path / "home"
-    (home / ".Trash").mkdir(parents=True)
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setattr(files, "TRASH_TOOL", str(tmp_path / "no-trash-tool"))
+    trash = tmp_path / "Trash"
+    trash.mkdir()
+    monkeypatch.setattr(files, "send2trash", lambda path: os.replace(path, trash / Path(path).name))
     # mozjpeg is in-process: stand in with "no gain" (returns its input)
     monkeypatch.setattr(optimize.mozjpeg, "optimize", lambda data, copy: data)
     tools.which.cache_clear()

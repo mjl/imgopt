@@ -1,66 +1,41 @@
-"""EXIF orientation: read it from a JPEG, and give a JPEG an EXIF block that
-holds nothing but that tag (so stripped photos still display upright)."""
+"""EXIF orientation of JPEGs, via exiv2: read it, and make it a file's only
+EXIF data (so stripped photos still display upright)."""
 
 from pathlib import Path
 
-from PIL import ExifTags, Image, UnidentifiedImageError
+import exiv2
 
-ORIENTATION = ExifTags.Base.Orientation
-SOI, APP0, APP1, SOS = 0xD8, 0xE0, 0xE1, 0xDA
-EXIF_HEADER = b"Exif\0\0"
+ORIENTATION = exiv2.ExifKey("Exif.Image.Orientation")
+
+exiv2.LogMsg.setLevel(exiv2.LogMsg.Level.mute)
+exiv2.XmpParser.initialize()   # not thread-safe: must happen before the worker threads
 
 
 def jpeg_orientation(path: Path) -> int | None:
     """EXIF orientation (1-8) of the JPEG at PATH, or None if it has none."""
     try:
-        with Image.open(path) as im:
-            if im.format != "JPEG":
-                return None
-            value = im.getexif().get(ORIENTATION)
-    except (OSError, UnidentifiedImageError, ValueError, SyntaxError):
-        return None
-    return value if isinstance(value, int) and 1 <= value <= 8 else None
-
-
-def orientation_exif(orientation: int) -> bytes:
-    """An EXIF block (APP1 payload) holding only ORIENTATION."""
-    exif = Image.Exif()
-    exif[ORIENTATION] = orientation
-    return exif.tobytes()
-
-
-def with_exif(jpeg: bytes, exif: bytes) -> bytes | None:
-    """JPEG with its EXIF segments replaced by EXIF, image data untouched.
-    None if the segments before the image data can't be parsed."""
-    if jpeg[:2] != bytes([0xFF, SOI]):
-        return None
-    segments: list[bytes] = []
-    p = 2
-    while True:
-        if p + 4 > len(jpeg) or jpeg[p] != 0xFF:
+        image = exiv2.ImageFactory.open(str(path))
+        if image.imageType() != exiv2.ImageType.jpeg:
             return None
-        marker = jpeg[p + 1]
-        if marker == 0xFF:      # fill byte
-            p += 1
-            continue
-        if marker == SOS:
-            break
-        end = p + 2 + int.from_bytes(jpeg[p + 2:p + 4])
-        if end > len(jpeg):
-            return None
-        if not (marker == APP1 and jpeg[p + 4:p + 10] == EXIF_HEADER):
-            segments.append(jpeg[p:end])
-        p = end
-    app1 = bytes([0xFF, APP1]) + (len(exif) + 2).to_bytes(2) + exif
-    at = 1 if segments and segments[0][1] == APP0 else 0   # after JFIF, which must come first
-    segments.insert(at, app1)
-    return jpeg[:2] + b"".join(segments) + jpeg[p:]
+        image.readMetadata()
+        exif = image.exifData()
+        datum = exif.findKey(ORIENTATION)
+        value = None if datum == exif.end() else datum.toInt64()
+    except exiv2.Exiv2Error:
+        return None
+    return value if value is not None and 1 <= value <= 8 else None
 
 
 def set_orientation(path: Path, orientation: int) -> bool:
-    """Make ORIENTATION the only EXIF data of the JPEG at PATH."""
-    data = with_exif(path.read_bytes(), orientation_exif(orientation))
-    if data is None:
+    """Make ORIENTATION the only EXIF data of the JPEG at PATH, image data
+    untouched."""
+    try:
+        image = exiv2.ImageFactory.open(str(path))
+        image.readMetadata()
+        exif = exiv2.ExifData()
+        exif[ORIENTATION.key()] = exiv2.UShortValue(orientation)
+        image.setExifData(exif)
+        image.writeMetadata()
+    except exiv2.Exiv2Error:
         return False
-    path.write_bytes(data)
     return True

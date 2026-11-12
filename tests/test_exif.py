@@ -1,7 +1,7 @@
 from conftest import exif_block, jpeg
 from PIL import Image
 
-from imgopt.exif import jpeg_orientation, orientation_exif, set_orientation, with_exif
+from imgopt.exif import jpeg_orientation, set_orientation
 
 
 def write(tmp_path, data, name="x.jpg"):
@@ -30,27 +30,27 @@ def test_missing_file(tmp_path):
     assert jpeg_orientation(tmp_path / "nope.jpg") is None
 
 
-def test_with_exif_replaces_exif_and_keeps_image(tmp_path):
+def test_set_orientation_replaces_exif_and_keeps_image(tmp_path):
     original = jpeg(6, make=b"PhoneCam")
-    data = with_exif(original, orientation_exif(6))
-    path = write(tmp_path, data)
-    with Image.open(path) as im:
+    path = write(tmp_path, original)
+    assert set_orientation(path, 6)
+    with Image.open(path) as im, Image.open(write(tmp_path, original, "o.jpg")) as orig:
         assert dict(im.getexif()) == {0x0112: 6}          # Make is gone
-        assert im.tobytes() == Image.open(write(tmp_path, original, "o.jpg")).tobytes()
+        assert im.tobytes() == orig.tobytes()
 
 
-def test_with_exif_adds_exif_after_jfif(tmp_path):
+def test_set_orientation_adds_exif_after_jfif(tmp_path):
     path = write(tmp_path, jpeg())
-    assert path.read_bytes().find(b"\xff\xe0") > 0
     assert set_orientation(path, 3)
     assert jpeg_orientation(path) == 3
     data = path.read_bytes()
-    assert data.find(b"\xff\xe0") < data.find(b"\xff\xe1")    # JFIF must stay first
+    assert -1 < data.find(b"\xff\xe0") < data.find(b"\xff\xe1")    # JFIF must stay first
 
 
-def test_with_exif_malformed():
-    assert with_exif(b"not a jpeg", orientation_exif(6)) is None
-    assert with_exif(jpeg()[:30], orientation_exif(6)) is None
+def test_set_orientation_malformed(tmp_path):
+    assert not set_orientation(write(tmp_path, b"not a jpeg"), 6)
+    assert not set_orientation(write(tmp_path, jpeg()[:30], "t.jpg"), 6)
+    assert not set_orientation(tmp_path / "missing.jpg", 6)
 
 
 def test_exif_block_helper_is_valid(tmp_path):

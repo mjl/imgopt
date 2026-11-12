@@ -187,7 +187,7 @@ def test_replace_trashes_untouched_original(stubs, images, capsys):
     assert rc == 0
     assert not (images / "a.png").exists()
     assert (images / "a.webp").exists()
-    assert (images.parent / "home/.Trash/a.png").read_bytes() == original
+    assert (images.parent / "Trash/a.png").read_bytes() == original
     assert "kept" not in out
 
 

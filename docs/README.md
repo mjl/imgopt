@@ -4,11 +4,11 @@ ImageOptim-style image optimizer for macOS, built on current command-line tools 
 
 - A file is only replaced if the result is smaller; converted files never overwrite existing ones.
 - Metadata (EXIF, XMP, comments) is stripped by default; colour profiles and the rotation of JPEGs are kept, so photos still display the right way up.
-- `--replace` moves originals to the Trash, so they can be recovered.
+- `--replace` moves originals to the Trash, so they can be put back from Finder.
 
 ## Install
 
-Requires Python 3.13+ and [uv](https://docs.astral.sh/uv/).
+Requires macOS 14+, Python 3.13+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install .           # puts `imgopt` on your PATH

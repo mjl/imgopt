@@ -167,7 +167,9 @@ def parse_also(also: list[str]) -> tuple[str, ...]:
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        return _main(sys.argv[1:] if argv is None else argv)
+        rc = _main(sys.argv[1:] if argv is None else argv)
+        sys.stdout.flush()   # surface a closed pipe here, not at exit
+        return rc
     except BrokenPipeError:   # e.g. piped into head: stop quietly
         os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
         return 1
