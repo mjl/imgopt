@@ -1,52 +1,66 @@
-"""Just enough EXIF parsing to find a JPEG's orientation tag."""
+"""EXIF orientation: read it from a JPEG, and give a JPEG an EXIF block that
+holds nothing but that tag (so stripped photos still display upright)."""
 
-import struct
 from pathlib import Path
 
-ORIENTATION_TAG = 0x0112
-SOS, EOI, APP1 = 0xDA, 0xD9, 0xE1
-HEAD_BYTES = 128 * 1024   # EXIF sits in the first segments
+from PIL import ExifTags, Image, UnidentifiedImageError
+
+ORIENTATION = ExifTags.Base.Orientation
+SOI, APP0, APP1, SOS = 0xD8, 0xE0, 0xE1, 0xDA
+EXIF_HEADER = b"Exif\0\0"
 
 
 def jpeg_orientation(path: Path) -> int | None:
     """EXIF orientation (1-8) of the JPEG at PATH, or None if it has none."""
     try:
-        with open(path, "rb") as f:
-            return orientation_from_bytes(f.read(HEAD_BYTES))
-    except OSError:
+        with Image.open(path) as im:
+            if im.format != "JPEG":
+                return None
+            value = im.getexif().get(ORIENTATION)
+    except (OSError, UnidentifiedImageError, ValueError, SyntaxError):
         return None
+    return value if isinstance(value, int) and 1 <= value <= 8 else None
 
 
-def orientation_from_bytes(data: bytes) -> int | None:
-    if data[:2] != b"\xff\xd8":
+def orientation_exif(orientation: int) -> bytes:
+    """An EXIF block (APP1 payload) holding only ORIENTATION."""
+    exif = Image.Exif()
+    exif[ORIENTATION] = orientation
+    return exif.tobytes()
+
+
+def with_exif(jpeg: bytes, exif: bytes) -> bytes | None:
+    """JPEG with its EXIF segments replaced by EXIF, image data untouched.
+    None if the segments before the image data can't be parsed."""
+    if jpeg[:2] != bytes([0xFF, SOI]):
         return None
+    segments: list[bytes] = []
     p = 2
-    while p + 4 <= len(data) and data[p] == 0xFF:
-        marker = data[p + 1]
-        if marker == 0xFF:            # fill byte
+    while True:
+        if p + 4 > len(jpeg) or jpeg[p] != 0xFF:
+            return None
+        marker = jpeg[p + 1]
+        if marker == 0xFF:      # fill byte
             p += 1
             continue
-        if marker in (SOS, EOI):      # image data starts: no EXIF
+        if marker == SOS:
+            break
+        end = p + 2 + int.from_bytes(jpeg[p + 2:p + 4])
+        if end > len(jpeg):
             return None
-        length = int.from_bytes(data[p + 2:p + 4])
-        if marker == APP1 and data[p + 4:p + 10] == b"Exif\0\0":
-            return _tiff_orientation(data[p + 10:p + 2 + length])
-        p += 2 + length
-    return None
+        if not (marker == APP1 and jpeg[p + 4:p + 10] == EXIF_HEADER):
+            segments.append(jpeg[p:end])
+        p = end
+    app1 = bytes([0xFF, APP1]) + (len(exif) + 2).to_bytes(2) + exif
+    at = 1 if segments and segments[0][1] == APP0 else 0   # after JFIF, which must come first
+    segments.insert(at, app1)
+    return jpeg[:2] + b"".join(segments) + jpeg[p:]
 
 
-def _tiff_orientation(tiff: bytes) -> int | None:
-    order = {b"II": "<", b"MM": ">"}.get(tiff[:2])
-    if order is None:
-        return None
-    try:
-        (ifd,) = struct.unpack_from(order + "I", tiff, 4)
-        (count,) = struct.unpack_from(order + "H", tiff, ifd)
-        for i in range(count):
-            entry = ifd + 2 + 12 * i
-            (tag,) = struct.unpack_from(order + "H", tiff, entry)
-            if tag == ORIENTATION_TAG:
-                return struct.unpack_from(order + "H", tiff, entry + 8)[0]
-    except struct.error:
-        pass
-    return None
+def set_orientation(path: Path, orientation: int) -> bool:
+    """Make ORIENTATION the only EXIF data of the JPEG at PATH."""
+    data = with_exif(path.read_bytes(), orientation_exif(orientation))
+    if data is None:
+        return False
+    path.write_bytes(data)
+    return True

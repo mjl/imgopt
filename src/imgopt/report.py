@@ -31,9 +31,20 @@ class Result:
 
 
 class Summary:
-    def __init__(self, dry_run: bool):
+    """Prints a line per finished file, prefixed with a [done/total] counter
+    if PROGRESS, and the totals at the end."""
+
+    def __init__(self, dry_run: bool, total: int = 0, progress: bool = False):
         self.dry_run = dry_run
-        self.files = self.before = self.after = self.kept = self.nkept = 0
+        self.total = total
+        self.progress = progress
+        self.done = self.files = self.before = self.after = self.kept = self.nkept = 0
+
+    def complete(self, r: Result | None) -> None:
+        """A file is finished; R is None if it was skipped."""
+        self.done += 1
+        if r:
+            self.add(r)
 
     def add(self, r: Result) -> None:
         self.files += 1
@@ -47,6 +58,8 @@ class Summary:
             line = f"{(r.before - r.after) * 100 / r.before:6.1f}%  {r.before:8d} -> {r.after:8d}  {name}"
         else:
             line = f"    --   {r.before:8d}             {name}"
+        if self.progress:
+            line = f"[{self.done:{len(str(self.total))}d}/{self.total}] {line}"
         with _lock:
             print(line, flush=True)
 

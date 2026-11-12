@@ -1,6 +1,7 @@
 """Processing one file: optimize in place, convert, apply the thresholds,
 write the results."""
 
+import os
 import shutil
 import tempfile
 import threading
@@ -8,9 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from imgopt.convert import encode
-from imgopt.exif import jpeg_orientation
+from imgopt.exif import jpeg_orientation, set_orientation
 from imgopt.files import Placed, place_new, trash, write_in_place
-from imgopt.optimize import OPTIMIZERS, Best
+from imgopt.optimize import OPTIMIZERS, Best, mozjpeg_optimize
 from imgopt.report import Result, display, pct, warn
 from imgopt.settings import Settings
 
@@ -36,15 +37,20 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
     if ext not in OPTIMIZERS or cancel.is_set():
         return None
     try:
-        before = f.stat().st_size
+        stat = f.stat()
     except OSError as e:
         warn(f"{display(name)}: {e.strerror}")
         return Result(name, 0, 0, ok=False)
+    before = stat.st_size
     if before == 0:
         return None
 
-    # stripping EXIF from a rotated JPEG (phone photos) would show it sideways
-    keep = s.keep_meta or (ext == "jpg" and jpeg_orientation(f) not in (None, 1))
+    # A rotated JPEG (phone photo) would show sideways without its EXIF
+    # orientation: when stripping metadata, put that tag back.
+    keep = s.keep_meta
+    orientation = jpeg_orientation(f) if ext == "jpg" and not keep else None
+    if orientation == 1:
+        orientation = None
 
     with tempfile.TemporaryDirectory(prefix="imgopt.") as d:
         tmp = Path(d)
@@ -55,16 +61,29 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
             warn(f"cannot read {display(name)}: {e.strerror}")
             return Result(name, before, before, ok=False)
         OPTIMIZERS[ext](best, tmp, s, keep)
+        original = f
+        if orientation:
+            stripped = _stripped(f, orientation, tmp)
+            if stripped and set_orientation(best.path, orientation):
+                best.refresh()
+                original = stripped
+            else:   # can't put the tag back: start over, keeping all metadata
+                shutil.copyfile(f, best.path)
+                best.refresh()
+                keep, orientation = True, None
+                OPTIMIZERS[ext](best, tmp, s, keep)
         after = best.size
         if cancel.is_set():
             return None
 
         # Conversions start from the original when lossy (no double
-        # re-encoding), else from the lossless-optimized copy (already
-        # stripped of metadata).
-        src = f if s.lossy else best.path
-        win = None if ext == "svg" else _best_conversion(src, ext, f, after, tmp, s, keep)
-        extras = [] if ext == "svg" or s.dry_run else _extra_copies(src, ext, f, tmp, s, keep)
+        # re-encoding), else from the lossless-optimized copy; both are
+        # already stripped of metadata. A remaining orientation tag must
+        # survive the conversion.
+        src = original if s.lossy else best.path
+        ckeep = keep or orientation is not None
+        win = None if ext == "svg" else _best_conversion(src, ext, f, after, tmp, s, ckeep)
+        extras = [] if ext == "svg" or s.dry_run else _extra_copies(src, original, ext, f, tmp, s, ckeep)
         if cancel.is_set():
             return None
 
@@ -81,11 +100,16 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
 
         ok = True
         if not s.dry_run:
-            if after < before and not write_in_place(best.path, f):
-                warn(f"failed to write {display(name)}")
-                after, ok = before, False
+            if after < before:
+                if write_in_place(best.path, f):
+                    _keep_date(f, stat, s)
+                else:
+                    warn(f"failed to write {display(name)}")
+                    after, ok = before, False
             if win:
                 match place_new(win.path, win.target):
+                    case Placed.OK:
+                        _keep_date(win.target, stat, s)
                     case Placed.EXISTS:
                         warn(f"{display(str(win.target))} exists, not overwriting (would be {win.size} bytes)")
                         win = None
@@ -94,9 +118,12 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
                         win, ok = None, False
             for fmt, path in extras:
                 target = f.with_suffix(f".{fmt}")
-                if place_new(path, target) is Placed.FAILED:
-                    warn(f"failed to write {display(str(target))}")
-                    ok = False
+                match place_new(path, target):
+                    case Placed.OK:
+                        _keep_date(target, stat, s)
+                    case Placed.FAILED:
+                        warn(f"failed to write {display(str(target))}")
+                        ok = False
 
     if not win:
         return Result(name, before, after, note, ok=ok)
@@ -109,6 +136,26 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
     if after < before:
         note += f", original {pct(before, after)}% smaller in place"
     return Result(name, before, win.size, note, kept, ok)
+
+
+def _stripped(f: Path, orientation: int, tmp: Path) -> Path | None:
+    """Copy of the JPEG F with only its colour profile and ORIENTATION as
+    metadata, image data untouched."""
+    out = tmp / "stripped.jpg"
+    data = mozjpeg_optimize(f.read_bytes(), keep=False)
+    if data is None:
+        return None
+    out.write_bytes(data)
+    return out if set_orientation(out, orientation) else None
+
+
+def _keep_date(path: Path, stat: os.stat_result, s: Settings) -> None:
+    """--keep-dates: give PATH the original's access and modification times."""
+    if s.keep_dates:
+        try:
+            os.utime(path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        except OSError as e:
+            warn(f"could not keep the date of {display(str(path))}: {e.strerror}")
 
 
 def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Settings,
@@ -127,15 +174,16 @@ def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Sett
     return win
 
 
-def _extra_copies(src: Path, ext: str, f: Path, tmp: Path, s: Settings, keep: bool) -> list[tuple[str, Path]]:
-    """--also: copies in other formats, lossless where possible, else lossy at
-    -q; formats whose file already exists are skipped."""
+def _extra_copies(src: Path, original: Path, ext: str, f: Path, tmp: Path, s: Settings,
+                  keep: bool) -> list[tuple[str, Path]]:
+    """--also: copies in other formats, lossless where possible (from SRC), else
+    lossy at -q (from ORIGINAL); formats whose file already exists are skipped."""
     copies = []
     for fmt in s.also:
         out = tmp / f"a.{fmt}"
         if f.with_suffix(f".{fmt}").exists():
             continue
         if (encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep)
-                or encode(f, ext, fmt, out, s, lossy=True, keep=keep)):
+                or encode(original, ext, fmt, out, s, lossy=True, keep=keep)):
             copies.append((fmt, out))
     return copies

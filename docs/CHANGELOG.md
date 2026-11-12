@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.0 — 2026-11-12
+
+### Changed
+- Rotated JPEGs no longer keep all their metadata: EXIF, XMP and comments are stripped as for other files, and only the orientation tag is written back (via Pillow). Conversions of them (AVIF, WebP, JPEG XL) keep just the orientation too. GPS and camera data no longer leak from phone photos.
+
+### Added
+- `-d`, `--keep-dates`: keep modification (and access) dates; converted copies get the original's.
+- Progress counter `[done/total]` on each line when output goes to a terminal.
+
+### Fixed
+- Piping the output into e.g. `head` no longer prints a BrokenPipeError.
+
 ## 0.2.0 — 2026-11-12
 
 Rewritten in Python (3.13+, managed with uv). On the test images it produces the same files as the bash version 0.1.1, except JPEGs, which mozjpeg makes smaller.

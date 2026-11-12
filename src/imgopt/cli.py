@@ -35,7 +35,7 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
   -q, --quality N       quality for lossy encodes, 0-100 (default 80)
   -m, --max             slowest/strongest settings
   -k, --keep-meta       keep EXIF etc. (default strips it but keeps colour
-                        profiles; rotated JPEGs always keep it)
+                        profiles and the rotation of JPEGs)
 
 {b}Format conversion{r}
   -b, --best LIST       also try avif,webp,jxl (or "all"), keep the smallest;
@@ -46,6 +46,8 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
 
 {b}Control{r}
   -s, --min-saving PCT  leave files alone unless they shrink by >= PCT%
+  -d, --keep-dates      keep modification dates (converted copies get the
+                        original's)
   -n, --dry-run         only report what would be saved
   -j, --jobs N          parallel jobs (default: CPU count)
       --install         install/upgrade all tools via MacPorts
@@ -117,6 +119,7 @@ def build_parser() -> Parser:
     p.add_argument("--replace", action="store_true")
     p.add_argument("-a", "--also", action="append", default=[])
     p.add_argument("-s", "--min-saving", type=_percent, default=0.0)
+    p.add_argument("-d", "--keep-dates", action="store_true")
     p.add_argument("-n", "--dry-run", action="store_true")
     p.add_argument("-j", "--jobs", type=_int_range("jobs", 1, None))
     p.add_argument("--install", action="store_true")
@@ -163,7 +166,14 @@ def parse_also(also: list[str]) -> tuple[str, ...]:
 
 
 def main(argv: list[str] | None = None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
+    try:
+        return _main(sys.argv[1:] if argv is None else argv)
+    except BrokenPipeError:   # e.g. piped into head: stop quietly
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return 1
+
+
+def _main(argv: list[str]) -> int:
     if not argv:
         print(suggest())
         return 1
@@ -185,6 +195,7 @@ def main(argv: list[str] | None = None) -> int:
             lossy=args.lossy, quality=args.quality, max_effort=args.max, keep_meta=args.keep_meta,
             best=parse_best(args.best, args.exclude), also=parse_also(args.also),
             replace=args.replace, min_saving=args.min_saving, dry_run=args.dry_run,
+            keep_dates=args.keep_dates,
         )
         if settings.replace and not settings.best:
             raise UsageError("--replace needs --best")
@@ -199,14 +210,15 @@ def main(argv: list[str] | None = None) -> int:
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:
     files, ok = find_images(paths)
-    summary = Summary(settings.dry_run)
+    summary = Summary(settings.dry_run, len(files), progress=sys.stdout.isatty())
     cancel = threading.Event()
     pool = ThreadPoolExecutor(jobs)
     try:
         futures = [pool.submit(_process, name, settings, cancel) for name in files]
         for future in as_completed(futures):
-            if result := future.result():
-                summary.add(result)
+            result = future.result()
+            summary.complete(result)
+            if result:
                 ok &= result.ok
     except KeyboardInterrupt:
         # running jobs finish any write they started, then stop

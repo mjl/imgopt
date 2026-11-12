@@ -17,7 +17,7 @@ Alternatives considered: patching the app's bundled tools (possible but fragile 
 
 ## Current state
 
-`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its one dependency is `mozjpeg-lossless-optimization`. It was rewritten from the bash script `imgopt.sh`, which is still in the repo for comparison. On the test images both versions produce byte-identical files, except JPEGs, which mozjpeg makes smaller.
+`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization` and Pillow (for EXIF). It was rewritten from the bash script `imgopt.sh`, which is still in the repo for comparison. On the test images both versions produce byte-identical files, except JPEGs, which mozjpeg makes smaller.
 
 Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Tests: `uv run pytest`.
 
@@ -59,7 +59,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | jpegli is optional | It was moved out of libjxl in 0.12.0 (July 2026) into google/jpegli, and MacPorts has no package for it. Without `cjpegli`, lossy JPEG falls back to jpegoptim. |
 | Lossless by default | Matches ImageOptim. `-l` is needed for anything lossy, including lossy format conversion. |
 | Keep a result only if smaller | Every candidate is compared, and the original is replaced only by a smaller, non-empty result. |
-| Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. Rotated JPEGs keep all their metadata, so they still display the right way up. |
+| Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. For rotated JPEGs only the orientation tag is written back, so they still display the right way up without leaking GPS or camera data. |
 | Converted files go next to the original | Never overwrites an existing file. `--replace` moves originals to the Trash, so they can be recovered. |
 | In-place overwrite of the file's contents, never interrupted by Ctrl-C | Keeps permissions, extended attributes and hard links, and the file is never left half-written. |
 | Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
@@ -73,7 +73,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `pipeline.py` | One file: optimize, convert, apply thresholds, write results |
 | `optimize.py` | Per-format tool chains; `Best` keeps the smallest result |
 | `convert.py` | AVIF, WebP and JPEG XL encoding |
-| `exif.py` | Reads the EXIF orientation tag of a JPEG |
+| `exif.py` | Reads a JPEG's EXIF orientation (Pillow) and replaces its EXIF with just that tag, image data untouched |
 | `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
 | `report.py` | Warnings, progress lines and summary |
 | `install.py` | `--install` via MacPorts and npm |
@@ -93,7 +93,7 @@ Still unchecked: `--install` end to end, and `--replace` with `/usr/bin/trash` (
 Known limitations:
 
 - **Lossy `-b` doesn't compare at equal quality.** `-q 80` means something slightly different to each encoder, and AVIF tends to win while looking a bit softer.
-- **Rotated JPEGs keep all their metadata** (including GPS), since stripping it would lose the rotation tag. PNG `eXIf` rotation isn't checked.
+- **PNG `eXIf` rotation isn't checked.** Only JPEGs get their orientation tag written back after stripping.
 - **No jpegli out of the box.** Lossy JPEG uses jpegoptim unless the user builds `cjpegli` from google/jpegli.
 - **No fallback when the winning format's file name is taken.** If `photo.avif` already exists, imgopt warns and keeps only the in-place result instead of trying the next-best format.
 - **The savings summary counts converted copies as savings.** Without `--replace` it adds a line saying how many originals (and bytes) are still kept.
@@ -101,8 +101,10 @@ Known limitations:
 
 Possible next steps, roughly by value:
 
-1. Run the Mac checklist above and fix any flags the real tools reject.
-2. Add an optional jpegli build to `--install` (clone google/jpegli, build with cmake, copy `cjpegli` into PATH).
-3. Compare formats at equal quality: search each encoder's quality setting until a perceptual score matches (ssimulacra2 or butteraugli).
-4. Keep only the rotation tag when stripping (exiftool), instead of keeping all metadata of rotated JPEGs.
-5. Add a Finder Quick Action or Shortcuts wrapper for drag-and-drop.
+1. **Skip files already optimized with the same settings.** Re-running on a folder reprocesses everything, which is slow since mozjpeg runs on every JPEG. A cache in `~/Library/Caches/imgopt` keyed by path, size, modification time and settings would make repeat runs nearly instant; `--force` would bypass it.
+2. **Compare formats at equal visual quality for lossy `-b`.** Search each encoder's quality setting until a perceptual score (ssimulacra2 or butteraugli) matches the original, then compare sizes. MacPorts' libjxl has no `ssimulacra2` binary, so this needs a Python package or a build of it; check what exists first. This is what makes `-l -b --replace` trustworthy.
+3. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
+4. **Finder Quick Action or Shortcuts wrapper** for right-click → Optimize, like dragging onto ImageOptim.
+5. **Optional jpegli build in `--install`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
+6. Smaller items: `--json` output for scripting; animated GIF → AVIF (skipped now); PNG `eXIf` orientation; a live status line for single very large files.
+7. Run the remaining Mac checks: `--install` end to end, and `--replace` with `/usr/bin/trash`.

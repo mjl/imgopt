@@ -3,7 +3,7 @@
 ImageOptim-style image optimizer for macOS, built on current command-line tools from MacPorts. Optimizes PNG, JPEG, GIF and SVG in place, lossless by default, and can convert to AVIF, WebP or JPEG XL.
 
 - A file is only replaced if the result is smaller; converted files never overwrite existing ones.
-- Metadata (EXIF, XMP, comments) is stripped by default; colour profiles are kept. Rotated JPEGs keep their metadata so they still display the right way up.
+- Metadata (EXIF, XMP, comments) is stripped by default; colour profiles and the rotation of JPEGs are kept, so photos still display the right way up.
 - `--replace` moves originals to the Trash, so they can be recovered.
 
 ## Install
@@ -40,6 +40,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `-l`, `-q N` | Allow lossy compression; quality 0–100, default 80 |
 | `-m` | Slowest, strongest settings |
 | `-k` | Keep all metadata |
+| `-d` | Keep modification dates; converted copies get the original's date |
 | `-b LIST` | Also try avif, webp, jxl (or `all`); the smallest is written next to the original |
 | `-x LIST` | Leave formats out of `-b` (same as `-b all,-jxl`) |
 | `--replace` | With `-b`: move the original to the Trash when another format wins |
@@ -51,7 +52,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 
 Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). With `-l`, quality scales differ per encoder; check results before using `--replace`.
 
-Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
+In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
 
 ## Development
 

@@ -1,11 +1,13 @@
+import io
 import json
 import struct
 import sys
 from pathlib import Path
 
 import pytest
+from PIL import Image
 
-from imgopt import files, tools
+from imgopt import files, optimize, tools
 from imgopt.cli import main
 
 STUB = Path(__file__).with_name("stub_tool.py")
@@ -13,18 +15,35 @@ TOOL_NAMES = ["oxipng", "pngquant", "jpegtran", "jpegoptim", "gifsicle", "svgo",
               "avifenc", "cwebp", "gif2webp", "cjxl"]
 
 
-def jpeg(orientation: int | None = None, big_endian: bool = False, size: int = 1000) -> bytes:
-    """Fake JPEG: SOI, JFIF, optional EXIF orientation, padding, EOI."""
-    data = b"\xff\xd8\xff\xe0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00"
+def exif_block(orientation: int | None = None, make: bytes | None = None, big_endian: bool = False) -> bytes:
+    """EXIF APP1 payload with the given Orientation and Make tags."""
+    o = ">" if big_endian else "<"
+    entries = []
+    if make is not None:
+        entries.append(struct.pack(o + "HHII", 0x010F, 2, len(make) + 1, 0))   # value patched below
     if orientation is not None:
-        o = ">" if big_endian else "<"
-        tiff = (b"MM" if big_endian else b"II") + struct.pack(o + "HI", 42, 8)
-        tiff += struct.pack(o + "H", 1) + struct.pack(o + "HHIHH", 0x0112, 3, 1, orientation, 0)
-        tiff += struct.pack(o + "I", 0)
-        app1 = b"Exif\0\0" + tiff
-        data += b"\xff\xe1" + struct.pack(">H", len(app1) + 2) + app1
-    data += b"\xff\xda" + b"\x00" * (size - len(data) - 4)
-    return data + b"\xff\xd9"
+        entries.append(struct.pack(o + "HHIHH", 0x0112, 3, 1, orientation, 0))
+    ifd_end = 8 + 2 + 12 * len(entries) + 4
+    if make is not None:
+        entries[0] = struct.pack(o + "HHII", 0x010F, 2, len(make) + 1, ifd_end)
+    tiff = (b"MM" if big_endian else b"II") + struct.pack(o + "HI", 42, 8)
+    tiff += struct.pack(o + "H", len(entries)) + b"".join(entries) + struct.pack(o + "I", 0)
+    if make is not None:
+        tiff += make + b"\0"
+    return b"Exif\0\0" + tiff
+
+
+def jpeg(orientation: int | None = None, big_endian: bool = False, size: int = 1000,
+         make: bytes | None = None) -> bytes:
+    """Small real JPEG with optional EXIF, padded to SIZE bytes with a comment."""
+    buf = io.BytesIO()
+    exif = exif_block(orientation, make, big_endian) if orientation or make else b""
+    Image.new("RGB", (16, 16), (200, 50, 50)).save(buf, "JPEG", exif=exif)
+    data = buf.getvalue()
+    pad = size - len(data) - 4
+    assert pad >= 0, "jpeg() size too small"
+    at = data.index(b"\xff\xdb")   # before the quantization tables, after APPn
+    return data[:at] + b"\xff\xfe" + struct.pack(">H", pad + 2) + b"\0" * pad + data[at:]
 
 
 class Stubs:
@@ -69,6 +88,8 @@ def stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stubs:
     (home / ".Trash").mkdir(parents=True)
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setattr(files, "TRASH_TOOL", str(tmp_path / "no-trash-tool"))
+    # mozjpeg is in-process: stand in with "no gain" (returns its input)
+    monkeypatch.setattr(optimize.mozjpeg, "optimize", lambda data, copy: data)
     tools.which.cache_clear()
     yield Stubs(bin_dir, tmp_path / "calls.log", monkeypatch)
     tools.which.cache_clear()

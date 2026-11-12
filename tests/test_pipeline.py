@@ -4,9 +4,11 @@ import threading
 import mozjpeg_lossless_optimization as mozjpeg
 import pytest
 from conftest import jpeg
+from PIL import Image
 
 from imgopt.files import Placed, place_new
 from imgopt.pipeline import process
+from imgopt.report import Result, Summary
 from imgopt.settings import Settings
 
 
@@ -42,12 +44,61 @@ def test_keep_meta(stubs, images, capsys):
     assert "--no-comments" not in args_of(stubs, "gifsicle")
 
 
-def test_rotated_jpeg_keeps_metadata(stubs, tmp_path, capsys):
-    (tmp_path / "r.jpg").write_bytes(jpeg(6))
-    (tmp_path / "n.jpg").write_bytes(jpeg(1))
-    stubs.run(str(tmp_path / "r.jpg"), str(tmp_path / "n.jpg"), capsys=capsys)
-    modes = [call[2] for call in stubs.calls("jpegtran")]   # -copy MODE, two runs per file
-    assert sorted(modes) == ["all", "all", "icc", "icc"]
+def test_rotated_jpeg_keeps_only_orientation(stubs, tmp_path, capsys):
+    (tmp_path / "r.jpg").write_bytes(jpeg(6, make=b"PhoneCam", size=2000))
+    stubs.ratio("jpegtran", "1.0")       # no gain: the stubs' truncation would cut the headers
+    rc, _, _ = stubs.run(str(tmp_path / "r.jpg"), capsys=capsys)
+    assert rc == 0
+    assert [call[2] for call in stubs.calls("jpegtran")] == ["icc", "icc"]   # stripped
+    with Image.open(tmp_path / "r.jpg") as im:
+        assert dict(im.getexif()) == {0x0112: 6}   # ...but the orientation is back
+
+
+def test_rotated_jpeg_conversions_keep_orientation(stubs, tmp_path, capsys):
+    (tmp_path / "r.jpg").write_bytes(jpeg(6, make=b"PhoneCam", size=2000))
+    stubs.ratio("jpegtran", "1.0")
+    stubs.ratio("jpegoptim", "1.0")
+    stubs.ratio("cjxl", "0.5")
+    stubs.ratio("avifenc", "0.5")
+    stubs.run("-l", "-b", "avif,jxl", str(tmp_path / "r.jpg"), capsys=capsys)
+    avif, = stubs.calls("avifenc")
+    cjxl, = stubs.calls("cjxl")
+    assert "--ignore-exif" not in avif and "strip=exif" not in cjxl
+    source = cjxl[-2]                        # lossy: a stripped copy of the original
+    assert source.endswith("stripped.jpg")
+
+
+def test_orientation_fallback_keeps_all_metadata(stubs, tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr("imgopt.pipeline.set_orientation", lambda path, o: False)
+    (tmp_path / "r.jpg").write_bytes(jpeg(6, size=2000))
+    stubs.ratio("jpegtran", "1.0")
+    stubs.run(str(tmp_path / "r.jpg"), capsys=capsys)
+    assert [call[2] for call in stubs.calls("jpegtran")] == ["icc", "icc", "all", "all"]
+
+
+def test_keep_dates(stubs, images, capsys):
+    old = 1_600_000_000
+    for p in images.iterdir():
+        os.utime(p, (old, old))
+    stubs.ratio("cwebp", "0.5")
+    rc, _, _ = stubs.run("-d", "-l", "-b", "webp", str(images / "a.png"), str(images / "b.jpg"),
+                         capsys=capsys)
+    assert rc == 0
+    for name in ("a.png", "a.webp", "b.jpg", "b.webp"):
+        assert (images / name).stat().st_mtime == old, name
+
+
+def test_dates_change_by_default(stubs, images, capsys):
+    os.utime(images / "a.png", (1_600_000_000, 1_600_000_000))
+    stubs.run(str(images / "a.png"), capsys=capsys)
+    assert (images / "a.png").stat().st_mtime > 1_600_000_000
+
+
+def test_progress_counter(capsys):
+    summary = Summary(dry_run=False, total=12, progress=True)
+    summary.complete(None)
+    summary.complete(Result("x.png", 100, 50))
+    assert capsys.readouterr().out.startswith("[ 2/12]   50.0%")
 
 
 @pytest.mark.parametrize(("argv", "markers"), [([], "ICC"), (["-k"], "ALL")])

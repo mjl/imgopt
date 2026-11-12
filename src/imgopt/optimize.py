@@ -17,6 +17,10 @@ class Best:
         self.path = path
         self.size = size
 
+    def refresh(self) -> None:
+        """Re-read the size after BEST was changed in place."""
+        self.size = self.path.stat().st_size
+
     def consider(self, candidate: Path, ok: bool = True) -> None:
         """Make CANDIDATE the best if its tool succeeded (OK) and it is
         non-empty and smaller."""
@@ -66,14 +70,20 @@ def jpeg(best: Best, tmp: Path, s: Settings, keep: bool) -> None:
                                    best.path))
     # mozjpeg's lossless optimization: usually 1-2% smaller than jpegtran's,
     # but slower; both run and the smaller result is kept
+    if (data := mozjpeg_optimize(best.path.read_bytes(), keep)) is not None:
+        out = tmp / "m.jpg"
+        out.write_bytes(data)
+        best.consider(out)
+
+
+def mozjpeg_optimize(jpeg: bytes, keep: bool) -> bytes | None:
+    """Losslessly optimized JPEG, with all metadata if KEEP, else only the
+    colour profile. None if mozjpeg can't read it."""
     markers = mozjpeg.COPY_MARKERS.ALL if keep else mozjpeg.COPY_MARKERS.ICC
     try:
-        data = mozjpeg.optimize(best.path.read_bytes(), markers)
-    except ValueError:   # not a JPEG mozjpeg can read
-        return
-    out = tmp / "m.jpg"
-    out.write_bytes(data)
-    best.consider(out)
+        return mozjpeg.optimize(jpeg, markers)
+    except ValueError:
+        return None
 
 
 def gif(best: Best, tmp: Path, s: Settings, keep: bool) -> None:
