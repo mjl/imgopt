@@ -1,0 +1,46 @@
+# Changelog
+
+## 0.2.0 — 2026-11-12
+
+Rewritten in Python (3.13+, managed with uv). On the test images it produces the same files as the bash version 0.1.1, except JPEGs, which mozjpeg makes smaller.
+
+### Changed
+- Usage errors exit with 2 (was 1).
+- Warnings show paths without a leading `./`.
+- A conversion is only used if its encoder exits successfully.
+- A symlinked folder named on the command line is processed; symlinks inside folders are still skipped.
+
+### Fixed
+- An unreadable file is reported and sets exit status 1 instead of being skipped silently.
+
+### Added
+- Lossless JPEG optimization with mozjpeg (Python module `mozjpeg-lossless-optimization`) alongside jpegtran; the smallest result wins. About 1–2% smaller JPEGs, pixels unchanged; JPEG runs take about twice as long. JPEGs are optimized even without MacPorts.
+- pytest suite with stand-in tools, plus a smoke test with the real tools.
+- `docs/` with README, CHANGELOG and HANDOFF.
+
+## 0.1.1 — 2026-11-12
+
+Bash version, cleanup and fixes.
+
+### Fixed
+- JPEG XL conversions kept EXIF/XMP (including GPS) without `-k`.
+- Ctrl-C during an in-place write was lost, and the worker carried on.
+- Exit status was always 0; now 1 on write or path errors, 130 on Ctrl-C.
+- `-q 08` and `-j 08` failed (read as octal).
+- With `-l`, `-a` copies were made from the already lossy file.
+
+### Changed
+- `-a` copies are written before `--replace` moves the original to the Trash (they were skipped).
+- `-b` and `-a` can be repeated; the lists add up.
+- Short flags can be bundled (`-nl`), values given as `--opt=value`.
+- The summary reports originals kept next to converted copies; dry runs say "would save".
+
+## 0.1.0 — 2026-11-12
+
+First committed bash version, `imgopt.sh`.
+
+### Fixed
+- Rotated JPEGs lost their EXIF orientation and displayed sideways; they now keep their metadata.
+- `--replace` trashed the original after re-encoding it in place, and even when writing the converted file failed.
+- Parallel jobs could overwrite each other's converted files (`photo.png` and `photo.jpg` both → `photo.avif`).
+- The report didn't show that an original was also re-encoded in place next to its conversion.

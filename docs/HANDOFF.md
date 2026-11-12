@@ -1,0 +1,108 @@
+# imgopt — handoff
+
+Nov 12, 2026 · @Mate
+
+## Purpose and background
+
+`imgopt` is a command-line tool that replaces the ImageOptim Mac app. It optimizes PNG, JPEG, GIF and SVG in place with current tools from MacPorts, and can also convert images to AVIF, WebP or JPEG XL.
+
+Why ImageOptim was dropped:
+
+- Its last release is 1.9.3, from 29 Oct 2023. Since then the GitHub repo has had only 5 commits: two Xcode build fixes and one Apple Silicon speed fix. None of them updates a bundled tool.
+- Inspecting the installed copy showed old bundled tools: gifsicle 1.88 (\~2015; misses the 2023 CVE fixes), jpegoptim 1.4.4 (2016), pngcrush 1.8.10 and a libpng **1.4.5 from 2010**.
+- Newer compression isn't available in it: no AVIF, JPEG XL or jpegli.
+- No maintained fork exists. One ambitious one (`afanjul/ImageOptim`) has no releases and isn't trustworthy yet.
+
+Alternatives considered: patching the app's bundled tools (possible but fragile and easily undone), rebuilding from source (gains only the speed fix), and the paid apps Zipic and Clop. The user chose a script built on MacPorts.
+
+## Current state
+
+`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its one dependency is `mozjpeg-lossless-optimization`. It was rewritten from the bash script `imgopt.sh`, which is still in the repo for comparison. On the test images both versions produce byte-identical files, except JPEGs, which mozjpeg makes smaller.
+
+Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Tests: `uv run pytest`.
+
+**Tools per format**
+
+| Format | Lossless (default) | Lossy (`-l`) | Replaces in ImageOptim |
+| --- | --- | --- | --- |
+| PNG | oxipng 10 (`-m`: `-o max --zopfli`) | pngquant 3, then oxipng | OptiPNG, PNGCrush, AdvPNG, Zopfli, PNGOUT |
+| JPEG | jpegtran (libjpeg-turbo) progressive and baseline, plus mozjpeg via the `mozjpeg-lossless-optimization` Python module; keeps the smallest | cjpegli if present, else jpegoptim `--max` | MozJPEG jpegtran, jpegoptim, Guetzli |
+| GIF | gifsicle 1.98 `-O3` | gifsicle `--lossy` | giflossy 1.88 |
+| SVG | svgo `--multipass` (via npm) | same | svgo 3.5, svgcleaner |
+| AVIF / WebP / JPEG XL | avifenc, cwebp / gif2webp, cjxl | same, at `-q` | not supported |
+
+**Options**
+
+| Option | What it does |
+| --- | --- |
+| `-l`, `-q N` | Allow lossy compression; quality 0–100, default 80 |
+| `-m` | Slowest, strongest settings |
+| `-k` | Keep metadata. The default strips EXIF/XMP/comments but keeps colour profiles |
+| `-b LIST` | Also try avif, webp, jxl (or `all`) and keep the smallest file |
+| `-x LIST` | Leave formats out of `-b` (same as `-b all,-jxl`) |
+| `--replace` | With `-b`: move the original to the Trash when another format wins |
+| `-a LIST` | Always write extra copies in these formats |
+| `-s PCT` | Leave a file untouched unless it shrinks by at least PCT % |
+| `-n` | Dry run: only report savings |
+| `-j N` | Parallel jobs, default = CPU count |
+| `--install` | Install or upgrade all tools via MacPorts, svgo via npm, then check them |
+| `-h` | Help with examples. Running it with no arguments shows a suggested workflow |
+
+
+## Design decisions
+
+| Decision | Why |
+| --- | --- |
+| MacPorts, not Homebrew | The user's choice. Tools stay current through `port upgrade`. |
+| MozJPEG as a Python module, not a port | The MacPorts package is an old 3.3.1 and can't be installed alongside libjpeg-turbo, which libjxl needs. The `mozjpeg-lossless-optimization` wheel bundles its own mozjpeg. On 12 desktop JPEGs (52 MB) it saved 10.5% vs jpegtran's 9.2%, with identical pixels, but JPEG runs take about twice as long (5 s → 10 s). jpegtran still runs and wins on some files. |
+| Other Python modules not used | pyoxipng gives identical output but bundles an older oxipng (9.x vs 10.2) and holds the GIL, so PNGs would run one at a time. imagequant and Pillow (WebP, AVIF) wrap the same libraries as pngquant, cwebp and avifenc, so there is nothing to gain. scour (SVG) is unmaintained since 2020 and weaker than svgo. |
+| jpegli is optional | It was moved out of libjxl in 0.12.0 (July 2026) into google/jpegli, and MacPorts has no package for it. Without `cjpegli`, lossy JPEG falls back to jpegoptim. |
+| Lossless by default | Matches ImageOptim. `-l` is needed for anything lossy, including lossy format conversion. |
+| Keep a result only if smaller | Every candidate is compared, and the original is replaced only by a smaller, non-empty result. |
+| Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. Rotated JPEGs keep all their metadata, so they still display the right way up. |
+| Converted files go next to the original | Never overwrites an existing file. `--replace` moves originals to the Trash, so they can be recovered. |
+| In-place overwrite of the file's contents, never interrupted by Ctrl-C | Keeps permissions, extended attributes and hard links, and the file is never left half-written. |
+| Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
+
+## How it works
+
+| Module | Role |
+| --- | --- |
+| `cli.py` | Options, validation, help text, runs the jobs in a thread pool |
+| `files.py` | Finding images, in-place writes, atomic no-clobber placement, Trash |
+| `pipeline.py` | One file: optimize, convert, apply thresholds, write results |
+| `optimize.py` | Per-format tool chains; `Best` keeps the smallest result |
+| `convert.py` | AVIF, WebP and JPEG XL encoding |
+| `exif.py` | Reads the EXIF orientation tag of a JPEG |
+| `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
+| `report.py` | Warnings, progress lines and summary |
+| `install.py` | `--install` via MacPorts and npm |
+
+Each file is processed in a thread; the tools run as subprocesses. A user's file is only written if the result is smaller and passes the `-s` threshold. Converted files claim their name atomically (`O_EXCL`), then are written under a temporary name and renamed. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130.
+
+## Testing
+
+- `tests/test_pipeline.py`, `test_cli.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio.
+- `tests/test_real_tools.py` (marker `real`): generates a PNG and a JPEG, runs the real tools and checks that every output decodes. It is skipped if the tools are missing.
+- Checked by hand on macOS 15 with the MacPorts tools: every tool accepts the flags it's given, Ctrl-C leaves no half-written files or temp folders, and the bash and Python versions produce identical files across 11 option sets.
+
+Still unchecked: `--install` end to end, and `--replace` with `/usr/bin/trash` (the sandbox used for testing blocked it; the `~/.Trash` fallback works).
+
+## Known limitations and next steps
+
+Known limitations:
+
+- **Lossy `-b` doesn't compare at equal quality.** `-q 80` means something slightly different to each encoder, and AVIF tends to win while looking a bit softer.
+- **Rotated JPEGs keep all their metadata** (including GPS), since stripping it would lose the rotation tag. PNG `eXIf` rotation isn't checked.
+- **No jpegli out of the box.** Lossy JPEG uses jpegoptim unless the user builds `cjpegli` from google/jpegli.
+- **No fallback when the winning format's file name is taken.** If `photo.avif` already exists, imgopt warns and keeps only the in-place result instead of trying the next-best format.
+- **The savings summary counts converted copies as savings.** Without `--replace` it adds a line saying how many originals (and bytes) are still kept.
+- **svgcleaner and Guetzli were dropped.** svgo alone handles SVG; jpegli supersedes Guetzli.
+
+Possible next steps, roughly by value:
+
+1. Run the Mac checklist above and fix any flags the real tools reject.
+2. Add an optional jpegli build to `--install` (clone google/jpegli, build with cmake, copy `cjpegli` into PATH).
+3. Compare formats at equal quality: search each encoder's quality setting until a perceptual score matches (ssimulacra2 or butteraugli).
+4. Keep only the rotation tag when stripping (exiftool), instead of keeping all metadata of rotated JPEGs.
+5. Add a Finder Quick Action or Shortcuts wrapper for drag-and-drop.
