@@ -14,7 +14,7 @@ from imgopt.files import find_images
 from imgopt.install import install
 from imgopt.options import UsageError, int_range, percent
 from imgopt.pipeline import process_all
-from imgopt.report import Summary, log, warn
+from imgopt.report import Status, Summary, log, warn
 from imgopt.settings import Settings
 from imgopt.tools import have, warn_missing
 
@@ -38,8 +38,8 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
                         profiles and the rotation of JPEGs)
 
 {b}Format conversion{r}
-  -b, --best LIST       also try avif,webp,jxl (or "all"), keep the smallest;
-                        the winner is written next to the original
+  -b, --best LIST       also try avif,webp,jxl,png,jpg,gif (or "all"), keep
+                        the smallest; it is written next to the original
   -x, --exclude LIST    leave formats out of --best (or: -b all,-jxl);
                         "-b none" turns --best off
       --replace         with --best: move the original to the Trash
@@ -77,6 +77,9 @@ off what a config sets, e.g. --no-lossy.
   {ME} -l -b all --replace photos/   smallest format wins, originals to Trash
 
 Without -l, --best converts only losslessly (e.g. JPEG -> JXL, ~20% smaller).
+To JPEG only with -l; to GIF losslessly only if <= 256 colours. With -m,
+--best also encodes a JPEG's pixels losslessly as AVIF and WebP (can win for
+screenshots and graphics saved as JPEG).
 With -l, quality scales differ per encoder; check results before --replace.
 Short flags can be bundled (-nl), values given as --opt=value. Exit status
 is 1 if a file couldn't be written or a path doesn't exist, 2 on usage or
@@ -210,15 +213,20 @@ def _make_droplet(args: argparse.Namespace) -> int:
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:
     files, ok = find_images(paths)
-    summary = Summary(settings.dry_run, len(files), progress=sys.stdout.isatty())
+    status = Status(sys.stderr if sys.stderr.isatty() else None)
+    summary = Summary(settings.dry_run, len(files), progress=sys.stdout.isatty(), status=status)
+    _Stderr.status = status
     try:
-        with contextlib.closing(process_all(files, settings, jobs)) as results:
+        with contextlib.closing(process_all(files, settings, jobs, status.update)) as results:
             for _, result in results:
                 summary.complete(result)
                 if result:
                     ok &= result.ok
     except KeyboardInterrupt:
         return 130
+    finally:
+        status.close()
+        _Stderr.status = Status(None)
     summary.finish()
     return 0 if ok else 1
 
@@ -226,8 +234,11 @@ def run(paths: list[str], settings: Settings, jobs: int) -> int:
 class _Stderr(logging.Handler):
     """Warnings as "imgopt: message" on the current sys.stderr."""
 
+    status = Status(None)   # the status line to clear first, while running
+
     def emit(self, record: logging.LogRecord) -> None:
-        print(f"{ME}: {record.getMessage()}", file=sys.stderr, flush=True)
+        with self.status.suspended():
+            print(f"{ME}: {record.getMessage()}", file=sys.stderr, flush=True)
 
 
 def _log_to_stderr() -> None:

@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `--best`/`--also` formats `png`, `jpg` (or `jpeg`) and `gif`; `-b all` now means all six. To PNG: lossless (animated GIF → APNG), optimized like any PNG, with pngquant under `-l`. To JPEG: only with `-l`, only for images without transparency. To GIF: lossless if the image has ≤ 256 colours and no partial transparency (verified by decoding), else with `-l`, quantized with dithering. A JPEG's EXIF rotation is applied to the pixels of these. A file's own format is never tried.
+- GIF → AVIF (first frame).
+- `--best` with `--max`: JPEGs are also encoded losslessly from their pixels as AVIF and WebP; can win for screenshots and graphics saved as JPEG.
+- A status line at the bottom of the terminal shows the files being processed and what is being tried for each (optimizing, trying avif, …), when stderr is a terminal.
+
+### Changed
+- Pillow is now a runtime dependency (for conversions to PNG, JPEG and GIF).
+- `-b all` and `-x` alone (implying all) now also try PNG, JPEG and GIF; use e.g. `-b all,-png,-jpg,-gif` for the old set.
+
 ## 0.6.0 — 2026-11-13
 
 ### Added

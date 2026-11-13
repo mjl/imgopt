@@ -1,3 +1,4 @@
+import io
 import os
 import threading
 
@@ -7,8 +8,8 @@ from conftest import jpeg
 from PIL import Image
 
 from imgopt.files import Placed, place_new
-from imgopt.pipeline import process
-from imgopt.report import Result, Summary
+from imgopt.pipeline import process, process_all
+from imgopt.report import Result, Status, Summary
 from imgopt.settings import Settings
 
 
@@ -101,6 +102,30 @@ def test_progress_counter(capsys):
     assert capsys.readouterr().out.startswith("[ 2/12]   50.0%")
 
 
+def test_progress_steps(stubs, images):
+    seen = []
+    s = Settings(best=("avif", "webp"), also=("jxl",))
+    list(process_all([str(images / "a.png")], s, 1, lambda name, what: seen.append(what)))
+    assert seen == ["optimizing", "trying avif", "trying webp", "copy jxl", None]
+
+
+def test_status_line():
+    out = io.StringIO()
+    status = Status(out)
+    status.update("dir/a.png", "optimizing")
+    status.update("b.jpg", "trying avif")
+    assert out.getvalue().endswith("a.png: optimizing  b.jpg: trying avif\033[0m")
+    out.seek(0), out.truncate()
+    with status.suspended():
+        out.write("result\n")
+    assert out.getvalue().startswith("\r\033[K" + "result\n")   # cleared first, then redrawn
+    status.update("dir/a.png", None)
+    status.update("b.jpg", None)
+    assert out.getvalue().endswith("\r\033[K")                 # nothing left to show
+    status.update("x" * 200 + ".png", "optimizing")
+    assert out.getvalue().endswith("x…\033[0m")                # cut to the width (80)
+
+
 @pytest.mark.parametrize(("argv", "markers"), [([], "ICC"), (["-k"], "ALL")])
 def test_mozjpeg_candidate(stubs, images, capsys, monkeypatch, argv, markers):
     seen = []
@@ -164,6 +189,46 @@ def test_best_writes_winner_next_to_original(stubs, images, capsys):
     assert "1 originals (810 bytes) are kept" in out
     assert "--lossless_jpeg=1" in args_of(stubs, "cjxl")
     assert not stubs.calls("avifenc")                    # JPEG -> AVIF needs -l
+
+
+def test_best_max_tries_jpeg_pixels(stubs, images, capsys):
+    stubs.ratio("jpegtran", "1.0")       # keep the JPEG valid for decoding
+    stubs.ratio("oxipng", "1.0")
+    for tool in ("avifenc", "cwebp", "cjxl"):
+        stubs.ratio(tool, "fail")
+    rc, out, _ = stubs.run("-m", "-b", "avif,webp,jxl,png", str(images / "b.jpg"), capsys=capsys)
+    assert rc == 0
+    assert "--lossless" in args_of(stubs, "avifenc")
+    assert "-lossless" in args_of(stubs, "cwebp")
+    assert "[jpg -> png: b.png]" in out
+    with Image.open(images / "b.jpg") as a, Image.open(images / "b.png") as b:
+        assert a.convert("RGB").tobytes() == b.convert("RGB").tobytes()
+
+
+def test_best_png_applies_orientation(stubs, tmp_path, capsys):
+    buf, exif = io.BytesIO(), Image.Exif()
+    exif[0x0112] = 6                     # rotate 90° clockwise
+    Image.new("RGB", (32, 16), (10, 200, 10)).save(buf, "JPEG", exif=exif)
+    (tmp_path / "r.jpg").write_bytes(buf.getvalue())
+    stubs.ratio("jpegtran", "1.0")
+    stubs.ratio("oxipng", "1.0")
+    for tool in ("avifenc", "cwebp", "cjxl"):
+        stubs.ratio(tool, "fail")
+    stubs.run("-b", "png", str(tmp_path / "r.jpg"), capsys=capsys)
+    with Image.open(tmp_path / "r.png") as im:
+        assert im.size == (16, 32)
+        assert 0x0112 not in im.getexif()
+
+
+def test_best_without_max_skips_jpeg_pixels(stubs, images, capsys):
+    stubs.ratio("jpegtran", "1.0")
+    stubs.run("-b", "avif,webp", str(images / "b.jpg"), capsys=capsys)
+    assert not stubs.calls("avifenc") and not stubs.calls("cwebp")
+
+
+def test_also_max_stays_lossy_for_jpeg(stubs, images, capsys):
+    stubs.run("-m", "-a", "webp", str(images / "b.jpg"), capsys=capsys)
+    assert "-lossless" not in args_of(stubs, "cwebp")
 
 
 def test_best_lossy_strips_jxl_metadata(stubs, images, capsys):
@@ -273,3 +338,57 @@ def test_no_gain_or_empty_output_ignored(stubs, images, capsys, ratio):
     stubs.ratio("oxipng", ratio)
     stubs.run(str(images / "a.png"), capsys=capsys)
     assert (images / "a.png").stat().st_size == 1000
+
+
+def _flat(path, alpha=255):
+    im = Image.new("RGBA", (40, 30), (0, 0, 0, 0))
+    im.paste((30, 90, 200, alpha), (5, 5, 30, 25))
+    im.save(path)
+    return im
+
+
+def _encode(stubs, src, fmt, lossy=False):
+    from imgopt.convert import encode
+    for tool in ("oxipng", "gifsicle", "jpegtran", "pngquant"):
+        stubs.ratio(tool, "1.0")             # the stubs' truncation would break the files
+    out = src.with_name(f"out.{fmt}")
+    ok = encode(src, src.suffix[1:], fmt, out, Settings(lossy=lossy), lossy=lossy, keep=False)
+    return out if ok else None
+
+
+def test_png_to_gif_lossless(stubs, tmp_path):
+    im = _flat(tmp_path / "a.png")
+    out = _encode(stubs, tmp_path / "a.png", "gif")
+    with Image.open(out) as gif:
+        assert gif.convert("RGBA").tobytes() == im.tobytes()
+
+
+def test_png_to_gif_partial_alpha_needs_lossy(stubs, tmp_path):
+    _flat(tmp_path / "a.png", alpha=100)
+    assert _encode(stubs, tmp_path / "a.png", "gif") is None
+    out = _encode(stubs, tmp_path / "a.png", "gif", lossy=True)
+    with Image.open(out) as gif:
+        assert gif.convert("RGBA").getpixel((10, 10))[3] == 0      # alpha 100 -> transparent
+
+
+def test_png_to_jpg_lossy_and_opaque_only(stubs, tmp_path):
+    Image.new("RGB", (40, 30), (200, 10, 10)).save(tmp_path / "o.png")
+    assert _encode(stubs, tmp_path / "o.png", "jpg") is None
+    with Image.open(_encode(stubs, tmp_path / "o.png", "jpg", lossy=True)) as jpg:
+        assert jpg.format == "JPEG"
+    _flat(tmp_path / "t.png")
+    assert _encode(stubs, tmp_path / "t.png", "jpg", lossy=True) is None
+
+
+def test_animated_gif_to_apng(stubs, tmp_path):
+    frames = [Image.new("RGB", (20, 10), c) for c in ((255, 0, 0), (0, 255, 0), (0, 0, 255))]
+    frames[0].save(tmp_path / "a.gif", save_all=True, append_images=frames[1:], duration=100, loop=0)
+    with Image.open(_encode(stubs, tmp_path / "a.gif", "png")) as png:
+        assert png.n_frames == 3
+
+
+def test_best_all_skips_own_format(stubs, images, capsys):
+    seen = []
+    list(process_all([str(images / "a.png")], Settings(best=("png", "webp")), 1,
+                     lambda name, what: seen.append(what)))
+    assert seen == ["optimizing", "trying webp", None]

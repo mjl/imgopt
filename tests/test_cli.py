@@ -7,17 +7,17 @@ from imgopt.options import UsageError, parse_also, parse_best
 
 @pytest.mark.parametrize(("best", "exclude", "expected"), [
     ([], [], ()),
-    (["all"], [], ("avif", "webp", "jxl")),
-    (["all,-jxl"], [], ("avif", "webp")),
-    ([], ["jxl"], ("avif", "webp")),            # -x alone implies --best all
+    (["all"], [], ("avif", "webp", "jxl", "png", "jpg", "gif")),
+    (["all,-jxl,-gif"], [], ("avif", "webp", "png", "jpg")),
+    ([], ["jxl", "JPEG"], ("avif", "webp", "png", "gif")),   # -x alone implies --best all
     (["webp", "AVIF,webp"], [], ("webp", "avif")),
-    (["jpeg-xl"], [], ("jxl",)),
+    (["jpeg-xl", "jpeg"], [], ("jxl", "jpg")),
 ])
 def test_parse_best(best, exclude, expected):
     assert parse_best(best, exclude) == expected
 
 
-@pytest.mark.parametrize(("best", "exclude"), [(["png"], []), (["all"], ["gif"]), (["jxl"], ["jxl"])])
+@pytest.mark.parametrize(("best", "exclude"), [(["tiff"], []), (["all"], ["bmp"]), (["jxl"], ["jxl"])])
 def test_parse_best_errors(best, exclude):
     with pytest.raises(UsageError):
         parse_best(best, exclude)
@@ -31,7 +31,7 @@ def test_parse_also():
 
 @pytest.mark.parametrize("argv", [
     ["-q", "101", "x"], ["-q", "abc", "x"], ["-j", "0", "x"], ["-s", "1e1", "x"], ["-s", "101", "x"],
-    ["--replace", "x"], ["-b", "png", "x"], ["--lossy=1", "x"], ["--bogus", "x"],
+    ["--replace", "x"], ["-b", "tiff", "x"], ["--lossy=1", "x"], ["--bogus", "x"],
 ])
 def test_usage_errors(argv, capsys):
     try:

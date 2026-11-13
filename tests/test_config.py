@@ -64,12 +64,12 @@ def test_config_defaults(config, capsys):
     assert "quality = 70" in out and "# config" in out
     assert "# presets: web, print" in out
     s = tomllib.loads(out)
-    assert (s["quality"], s["min-saving"], s["best"], s["lossy"]) == (70, 10, ["avif", "webp", "jxl"], False)
+    assert (s["quality"], s["min-saving"], s["best"], s["lossy"]) == (70, 10, ["avif", "webp", "jxl", "png", "jpg", "gif"], False)
 
 
 def test_preset_overrides_config(config, capsys):
     s = shown(capsys, "-p", "web")
-    assert (s["lossy"], s["quality"], s["best"], s["jobs"]) == (True, 70, ["avif", "webp"], 3)
+    assert (s["lossy"], s["quality"], s["best"], s["jobs"]) == (True, 70, ["avif", "webp", "png", "jpg", "gif"], 3)
     s = shown(capsys, "--preset", "print")
     assert (s["keep-meta"], s["best"]) == (True, [])
 
@@ -108,7 +108,7 @@ def test_config_applies_to_run(stubs, images, config, capsys):
     ("jobs = 0", "jobs must be a positive number"),
     ("min-saving = -1", "min-saving must be a percentage"),
     ('lossy = "yes"', "lossy: must be true or false"),
-    ('best = "png"', "unknown format 'png'"),
+    ('best = "tiff"', "unknown format 'tiff'"),
     ("also = [1]", "also: must be a string or a list of strings"),
     ("replace = true", "--replace needs --best"),
     ("[preset.web]\nquality = 101", "[preset.web]: quality must be 0-100"),

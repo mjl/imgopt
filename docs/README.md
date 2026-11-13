@@ -41,7 +41,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `-m` | Slowest, strongest settings |
 | `-k` | Keep all metadata |
 | `-d` | Keep modification dates; converted copies get the original's date |
-| `-b LIST` | Also try avif, webp, jxl (or `all`); the smallest is written next to the original |
+| `-b LIST` | Also try avif, webp, jxl, png, jpg, gif (or `all`); the smallest is written next to the original |
 | `-x LIST` | Leave formats out of `-b` (same as `-b all,-jxl`) |
 | `--replace` | With `-b`: move the original to the Trash when another format wins |
 | `-a LIST` | Always write extra copies in these formats |
@@ -56,7 +56,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 
 Every option has a long name (`--lossy`, `--quality`, …); yes/no options also have a `--no-` form (`--no-lossy`) to turn off what a config file sets. `-b none` and `-a none` clear a list.
 
-Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). With `-l`, quality scales differ per encoder; check results before using `--replace`.
+Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). Conversion to JPEG needs `-l` and an image without transparency; to GIF is lossless only for images with at most 256 colours and no partial transparency, else needs `-l`. An animated GIF becomes an APNG, or its first frame for AVIF and JPEG. With `-m`, `-b` also encodes a JPEG's pixels losslessly as AVIF and WebP, which can win for screenshots and graphics saved as JPEG. With `-l`, quality scales differ per encoder; check results before using `--replace`.
 
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
 

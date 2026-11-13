@@ -1,16 +1,21 @@
 """Warnings, results, progress lines and the final summary."""
 
 import logging
-from collections.abc import Iterator
+import os
+import threading
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from typing import TextIO
 
 # Warnings go to this logger (the command line prints them to stderr) and to
 # the collecting list of the file being processed, if any
 log = logging.getLogger("imgopt")
 log.addHandler(logging.NullHandler())
 _collected: ContextVar[list[str] | None] = ContextVar("imgopt_warnings", default=None)
+# What the file being processed in this thread is up to, for the status line
+_on_step: ContextVar[Callable[[str], None] | None] = ContextVar("imgopt_step", default=None)
 
 
 def warn(msg: str) -> None:
@@ -28,6 +33,80 @@ def collect() -> Iterator[list[str]]:
         yield warnings
     finally:
         _collected.reset(token)
+
+
+def step(what: str) -> None:
+    """Tell the status line what the current file is up to, e.g. "trying avif"."""
+    if (on_step := _on_step.get()) is not None:
+        on_step(what)
+
+
+@contextmanager
+def steps(on_step: Callable[[str], None] | None) -> Iterator[None]:
+    """Send the steps reported in this thread inside the with block to ON_STEP."""
+    token = _on_step.set(on_step)
+    try:
+        yield
+    finally:
+        _on_step.reset(token)
+
+
+class Status:
+    """A line at the bottom of the terminal STREAM naming the files in
+    progress and their current step; does nothing if STREAM is None. Other
+    output to the terminal goes inside suspended()."""
+
+    def __init__(self, stream: TextIO | None):
+        self.stream = stream
+        self.active: dict[str, str] = {}
+        self.lock = threading.RLock()
+        self.shown = False
+
+    def update(self, name: str, what: str | None) -> None:
+        """NAME is now at step WHAT; None: it is finished."""
+        if self.stream is None:
+            return
+        with self.lock:
+            if what is None:
+                self.active.pop(name, None)
+            else:
+                self.active[name] = what
+            self._clear()
+            self._draw()
+
+    @contextmanager
+    def suspended(self) -> Iterator[None]:
+        with self.lock:
+            self._clear()
+            try:
+                yield
+            finally:
+                self._draw()
+
+    def close(self) -> None:
+        with self.lock:
+            self._clear()
+            self.active.clear()
+
+    def _clear(self) -> None:
+        if self.shown and self.stream:
+            self.stream.write("\r\033[K")
+            self.stream.flush()
+            self.shown = False
+
+    def _draw(self) -> None:
+        if not self.active or not self.stream:
+            return
+        try:
+            width = os.get_terminal_size(self.stream.fileno()).columns or 80   # 0: unknown
+        except (OSError, ValueError):
+            width = 80
+        line = "  ".join(f"{os.path.basename(n)}: {w}" for n, w in self.active.items())
+        if len(line) >= width:
+            line = line[:width - 2] + "…"
+        self.stream.write(f"\033[2m{line}\033[0m")
+        self.stream.flush()
+        self.shown = True
 
 
 def pct(before: int, after: int) -> str:
@@ -71,10 +150,11 @@ class Summary:
     """Prints a line per finished file, prefixed with a [done/total] counter
     if PROGRESS, and the totals at the end."""
 
-    def __init__(self, dry_run: bool, total: int = 0, progress: bool = False):
+    def __init__(self, dry_run: bool, total: int = 0, progress: bool = False, status: Status | None = None):
         self.dry_run = dry_run
         self.total = total
         self.progress = progress
+        self.status = status or Status(None)
         self.done = self.files = self.before = self.after = self.kept = self.nkept = 0
 
     def complete(self, r: Result | None) -> None:
@@ -97,7 +177,8 @@ class Summary:
             line = f"    --   {r.before:8d}             {name}"
         if self.progress:
             line = f"[{self.done:{len(str(self.total))}d}/{self.total}] {line}"
-        print(line, flush=True)
+        with self.status.suspended():
+            print(line, flush=True)
 
     def finish(self) -> None:
         if not self.files:

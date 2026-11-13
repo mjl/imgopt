@@ -27,8 +27,10 @@ def percent(value: str) -> float:
 
 
 def _tokens(lists: list[str]) -> list[str]:
-    """Format names from comma-separated LISTS, lowercased, jpegxl -> jxl."""
-    return [re.sub(r"jpeg-*xl", "jxl", t) for v in lists for t in v.lower().replace(",", " ").split()]
+    """Format names from comma-separated LISTS, lowercased, jpegxl -> jxl,
+    jpeg -> jpg."""
+    names = [re.sub(r"jpeg-*xl", "jxl", t) for v in lists for t in v.lower().replace(",", " ").split()]
+    return [re.sub(r"^(-?)jpeg$", r"\1jpg", t) for t in names]
 
 
 def parse_best(best: list[str], exclude: list[str]) -> tuple[str, ...]:
@@ -48,10 +50,10 @@ def parse_best(best: list[str], exclude: list[str]) -> tuple[str, ...]:
         elif t.startswith("-") and t[1:] in FORMATS:
             excluded.add(t[1:])
         else:
-            raise UsageError(f"unknown format '{t}' (use avif, webp, jxl, all, none)")
+            raise UsageError(f"unknown format '{t}' (use {', '.join(FORMATS)}, all, none)")
     for t in _tokens(exclude):
         if t not in FORMATS:
-            raise UsageError(f"unknown format '{t}' (use avif, webp, jxl)")
+            raise UsageError(f"unknown format '{t}' (use {', '.join(FORMATS)})")
         excluded.add(t)
     formats = tuple(dict.fromkeys(t for t in include if t not in excluded))
     if not formats and not none:
@@ -68,5 +70,5 @@ def parse_also(also: list[str]) -> tuple[str, ...]:
         elif t in FORMATS:
             formats.append(t)
         else:
-            raise UsageError(f"unknown --also format '{t}' (use avif, webp, jxl, none)")
+            raise UsageError(f"unknown --also format '{t}' (use {', '.join(FORMATS)}, none)")
     return tuple(dict.fromkeys(formats))

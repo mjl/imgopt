@@ -43,9 +43,9 @@ class Options(TypedDict, total=False):
     """Keep EXIF, XMP and comments. By default they are stripped; colour
     profiles and the rotation of JPEGs are kept."""
     best: Formats
-    """Also try these formats ("avif", "webp", "jxl", "all", "-jxl" to leave
-    one out, "none"); the smallest is written next to the original if it
-    beats the optimized file."""
+    """Also try these formats ("avif", "webp", "jxl", "png", "jpg", "gif",
+    "all", "-jxl" to leave one out, "none"); the smallest is written next
+    to the original if it beats the optimized file."""
     exclude: Formats
     """Formats to leave out of best; alone, implies best="all"."""
     also: Formats

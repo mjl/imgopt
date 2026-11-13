@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,7 +14,7 @@ from imgopt.convert import encode
 from imgopt.exif import jpeg_orientation, set_orientation
 from imgopt.files import Placed, place_new, trash, write_in_place
 from imgopt.optimizers import OPTIMIZERS, Best, mozjpeg_optimize
-from imgopt.report import Result, collect, display, pct, warn
+from imgopt.report import Result, collect, display, pct, step, steps, warn
 from imgopt.settings import Settings
 
 
@@ -31,15 +31,20 @@ def file_type(path: Path) -> str:
     return "jpg" if ext == "jpeg" else ext
 
 
-def process_all(names: list[str], s: Settings, jobs: int) -> Generator[tuple[str, Result | None]]:
+Progress = Callable[[str, str | None], None]
+
+
+def process_all(names: list[str], s: Settings, jobs: int,
+                progress: Progress | None = None) -> Generator[tuple[str, Result | None]]:
     """Process NAMES in JOBS threads, yielding (name, result) as each file
-    finishes. If the caller stops early (Ctrl-C, or leaving the loop), files
-    not started yet are dropped, and running jobs finish any write they
-    started."""
+    finishes. PROGRESS, if given, is called from the threads with (name,
+    step) as a file moves on, and (name, None) when it is done. If the caller
+    stops early (Ctrl-C, or leaving the loop), files not started yet are
+    dropped, and running jobs finish any write they started."""
     cancel = threading.Event()
     pool = ThreadPoolExecutor(jobs)
     try:
-        futures = {pool.submit(_process_one, name, s, cancel): name for name in names}
+        futures = {pool.submit(_process_one, name, s, cancel, progress): name for name in names}
         for future in as_completed(futures):
             yield futures[future], future.result()
     except BaseException:
@@ -49,13 +54,17 @@ def process_all(names: list[str], s: Settings, jobs: int) -> Generator[tuple[str
     pool.shutdown()
 
 
-def _process_one(name: str, s: Settings, cancel: threading.Event) -> Result | None:
-    with collect() as warnings:
+def _process_one(name: str, s: Settings, cancel: threading.Event, progress: Progress | None) -> Result | None:
+    on_step = (lambda what: progress(name, what)) if progress else None
+    with collect() as warnings, steps(on_step):
         try:
             result = process(name, s, cancel)
         except Exception as e:   # one bad file must not stop the run
             warn(f"{name}: {e!r}")
             result = Result(name, 0, 0, ok=False)
+        finally:
+            if progress:
+                progress(name, None)
     if result:
         result.warnings = warnings
     return result
@@ -84,6 +93,7 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
     if orientation == 1:
         orientation = None
 
+    step("optimizing")
     with tempfile.TemporaryDirectory(prefix="imgopt.") as d:
         tmp = Path(d)
         best = Best(tmp / f"best.{ext}", before)
@@ -198,11 +208,17 @@ def _keep_date(path: Path, stat: os.stat_result, s: Settings) -> None:
 
 def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Settings,
                      keep: bool) -> Conversion | None:
-    """--best: the smallest conversion that beats SIZE and whose name is free."""
+    """--best: the smallest conversion that beats SIZE and whose name is free.
+    With --max a JPEG is also encoded losslessly from its pixels as AVIF and
+    WebP."""
     win = None
+    pixels = s.max_effort and ext == "jpg"
     for fmt in s.best:
+        if fmt == ext:
+            continue
+        step(f"trying {fmt}")
         out = tmp / f"c.{fmt}"
-        if encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep):
+        if encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep, pixels=pixels):
             csize = out.stat().st_size
             if csize < (win.size if win else size):
                 win = Conversion(out, csize, fmt, f.with_suffix(f".{fmt}"))
@@ -219,8 +235,9 @@ def _extra_copies(src: Path, original: Path, ext: str, f: Path, tmp: Path, s: Se
     copies = []
     for fmt in s.also:
         out = tmp / f"a.{fmt}"
-        if f.with_suffix(f".{fmt}").exists():
+        if fmt == ext or f.with_suffix(f".{fmt}").exists():
             continue
+        step(f"copy {fmt}")
         if (encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep)
                 or encode(original, ext, fmt, out, s, lossy=True, keep=keep)):
             copies.append((fmt, out))

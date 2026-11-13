@@ -1,6 +1,6 @@
 from dataclasses import dataclass
 
-FORMATS = ("avif", "webp", "jxl")   # conversion targets
+FORMATS = ("avif", "webp", "jxl", "png", "jpg", "gif")   # conversion targets
 
 
 @dataclass(frozen=True)
