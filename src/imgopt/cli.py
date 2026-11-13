@@ -2,23 +2,21 @@
 
 import argparse
 import os
-import re
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from pathlib import Path
 
+from imgopt.config import DEFAULTS, Config, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
 from imgopt.install import install
+from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
 from imgopt.pipeline import process
 from imgopt.report import Result, Summary, warn
-from imgopt.settings import FORMATS, Settings
+from imgopt.settings import Settings
 from imgopt.tools import have
 
 ME = "imgopt"
-
-
-class UsageError(Exception):
-    pass
 
 
 def usage() -> str:
@@ -40,9 +38,11 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
 {b}Format conversion{r}
   -b, --best LIST       also try avif,webp,jxl (or "all"), keep the smallest;
                         the winner is written next to the original
-  -x, --exclude LIST    leave formats out of --best (or: -b all,-jxl)
+  -x, --exclude LIST    leave formats out of --best (or: -b all,-jxl);
+                        "-b none" turns --best off
       --replace         with --best: move the original to the Trash
   -a, --also LIST       always write extra copies in these formats
+                        ("none" for no copies)
 
 {b}Control{r}
   -s, --min-saving PCT  leave files alone unless they shrink by >= PCT%
@@ -52,6 +52,16 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
   -j, --jobs N          parallel jobs (default: CPU count)
       --install         install/upgrade all tools via MacPorts
   -h, --help            this help
+
+{b}Configuration{r}
+  -p, --preset NAME     use a named preset from the config file
+  -c, --config FILE     config file (default: {tilde(default_path())})
+      --show-config     show the settings in force and where they come from
+
+The config file (TOML) sets defaults for the options above by their long
+names, e.g. quality = 70; presets in [preset.NAME] tables override them, and
+the command line overrides both. Yes/no options have a --no- form to turn
+off what a config sets, e.g. --no-lossy.
 
 {b}Examples{r}
   {ME} ~/Sites/img                   lossless, whole folder
@@ -63,7 +73,8 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
 Without -l, --best converts only losslessly (e.g. JPEG -> JXL, ~20% smaller).
 With -l, quality scales differ per encoder; check results before --replace.
 Short flags can be bundled (-nl), values given as --opt=value. Exit status
-is 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors."""
+is 1 if a file couldn't be written or a path doesn't exist, 2 on usage or
+config errors."""
 
 
 def suggest() -> str:
@@ -93,76 +104,36 @@ class Parser(argparse.ArgumentParser):
         sys.exit(2)
 
 
-def _int_range(name: str, lo: int, hi: int | None):
-    def parse(value: str) -> int:
-        if not value.isdigit() or int(value) < lo or (hi is not None and int(value) > hi):
-            raise argparse.ArgumentTypeError(f"{name} must be {lo}-{hi}" if hi is not None
-                                             else f"{name} must be a positive number")
-        return int(value)
-    return parse
-
-
-def _percent(value: str) -> float:
-    if not re.fullmatch(r"\d+(\.\d*)?|\.\d+", value) or float(value) > 100:
-        raise argparse.ArgumentTypeError("min-saving must be a percentage, 0-100")
-    return float(value)
-
-
 def build_parser() -> Parser:
-    p = Parser(prog=ME, add_help=False, allow_abbrev=False)
-    p.add_argument("-l", "--lossy", action="store_true")
-    p.add_argument("-q", "--quality", type=_int_range("quality", 0, 100), default=80)
-    p.add_argument("-m", "--max", action="store_true")
-    p.add_argument("-k", "--keep-meta", action="store_true")
-    p.add_argument("-b", "--best", action="append", default=[])
-    p.add_argument("-x", "--exclude", action="append", default=[])
-    p.add_argument("--replace", action="store_true")
-    p.add_argument("-a", "--also", action="append", default=[])
-    p.add_argument("-s", "--min-saving", type=_percent, default=0.0)
-    p.add_argument("-d", "--keep-dates", action="store_true")
-    p.add_argument("-n", "--dry-run", action="store_true")
-    p.add_argument("-j", "--jobs", type=_int_range("jobs", 1, None))
-    p.add_argument("--install", action="store_true")
-    p.add_argument("-h", "--help", action="store_true")
-    p.add_argument("paths", nargs="*")
+    """Options that a config file can set default to SUPPRESS, so that only
+    those given on the command line show up (see _given)."""
+    p = Parser(prog=ME, add_help=False, allow_abbrev=False, argument_default=argparse.SUPPRESS)
+    flag = argparse.BooleanOptionalAction   # --lossy / --no-lossy
+    p.add_argument("-l", "--lossy", action=flag)
+    p.add_argument("-q", "--quality", type=int_range("quality", 0, 100))
+    p.add_argument("-m", "--max", action=flag)
+    p.add_argument("-k", "--keep-meta", action=flag)
+    p.add_argument("-b", "--best", action="append")
+    p.add_argument("-x", "--exclude", action="append")
+    p.add_argument("--replace", action=flag)
+    p.add_argument("-a", "--also", action="append")
+    p.add_argument("-s", "--min-saving", type=percent)
+    p.add_argument("-d", "--keep-dates", action=flag)
+    p.add_argument("-j", "--jobs", type=int_range("jobs", 1, None))
+    p.add_argument("-n", "--dry-run", action="store_true", default=False)
+    p.add_argument("-p", "--preset", default=None)
+    p.add_argument("-c", "--config", type=Path, default=None)
+    p.add_argument("--show-config", action="store_true", default=False)
+    p.add_argument("--install", action="store_true", default=False)
+    p.add_argument("-h", "--help", action="store_true", default=False)
+    p.add_argument("paths", nargs="*", default=[])
     return p
 
 
-def _tokens(lists: list[str]) -> list[str]:
-    """Format names from comma-separated LISTS, lowercased, jpegxl -> jxl."""
-    return [re.sub(r"jpeg-*xl", "jxl", t) for v in lists for t in v.lower().replace(",", " ").split()]
-
-
-def parse_best(best: list[str], exclude: list[str]) -> tuple[str, ...]:
-    """--best/--exclude: expand "all", drop "-fmt" entries and exclusions,
-    dedupe. --exclude alone implies --best all."""
-    if not best and not exclude:
-        return ()
-    include, excluded = [], set()
-    for t in _tokens(best or ["all"]):
-        if t == "all":
-            include += FORMATS
-        elif t in FORMATS:
-            include.append(t)
-        elif t.startswith("-") and t[1:] in FORMATS:
-            excluded.add(t[1:])
-        else:
-            raise UsageError(f"unknown format '{t}' (use avif, webp, jxl, all)")
-    for t in _tokens(exclude):
-        if t not in FORMATS:
-            raise UsageError(f"unknown format '{t}' (use avif, webp, jxl)")
-        excluded.add(t)
-    formats = tuple(dict.fromkeys(t for t in include if t not in excluded))
-    if not formats:
-        raise UsageError("--best: nothing left after exclusions")
-    return formats
-
-
-def parse_also(also: list[str]) -> tuple[str, ...]:
-    for t in (tokens := _tokens(also)):
-        if t not in FORMATS:
-            raise UsageError(f"unknown --also format '{t}' (use avif, webp, jxl)")
-    return tuple(dict.fromkeys(tokens))
+def _given(args: argparse.Namespace) -> dict[str, object]:
+    """The config-file options given on the command line, by config key."""
+    given = {k.replace("_", "-"): v for k, v in vars(args).items()}
+    return {k: v for k, v in given.items() if k in DEFAULTS}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -189,25 +160,73 @@ def _main(argv: list[str]) -> int:
         if not args.paths:
             return 0
         print()
-    if not args.paths:
-        print(usage())
-        return 2
     try:
+        cfg = load(args.config)
+        values, sources = resolve(cfg, args.preset, _given(args))
         settings = Settings(
-            lossy=args.lossy, quality=args.quality, max_effort=args.max, keep_meta=args.keep_meta,
-            best=parse_best(args.best, args.exclude), also=parse_also(args.also),
-            replace=args.replace, min_saving=args.min_saving, dry_run=args.dry_run,
-            keep_dates=args.keep_dates,
+            lossy=values["lossy"], quality=values["quality"], max_effort=values["max"],
+            keep_meta=values["keep-meta"], best=parse_best(values["best"], values["exclude"]),
+            also=parse_also(values["also"]), replace=values["replace"], min_saving=values["min-saving"],
+            dry_run=args.dry_run, keep_dates=values["keep-dates"],
         )
         if settings.replace and not settings.best:
             raise UsageError("--replace needs --best")
-    except UsageError as e:
+    except (ConfigError, UsageError) as e:
         warn(str(e))
+        return 2
+    jobs = values["jobs"] or os.process_cpu_count() or 4
+    if args.show_config:
+        print(show_config(cfg, args.preset, settings, jobs, sources))
+        return 0
+    if not args.paths:
+        print(usage())
         return 2
     for tool, kind in (("oxipng", "PNG"), ("gifsicle", "GIF"), ("svgo", "SVG")):
         if not have(tool):
             warn(f"{tool} not found, {kind} files will be skipped (run: {ME} --install)")
-    return run(args.paths, settings, args.jobs or os.process_cpu_count() or 4)
+    return run(args.paths, settings, jobs)
+
+
+def show_config(cfg: Config, preset: str | None, s: Settings, jobs: int, sources: dict[str, str]) -> str:
+    """The settings in force as config-file TOML, each commented with where
+    it came from unless that is the built-in default."""
+    order = ["default", "config", f"preset {preset}", "command line"]
+    rows = [
+        ("lossy", s.lossy, sources["lossy"]),
+        ("quality", s.quality, sources["quality"]),
+        ("max", s.max_effort, sources["max"]),
+        ("keep-meta", s.keep_meta, sources["keep-meta"]),
+        ("best", list(s.best), max(sources["best"], sources["exclude"], key=order.index)),
+        ("also", list(s.also), sources["also"]),
+        ("replace", s.replace, sources["replace"]),
+        ("min-saving", s.min_saving, sources["min-saving"]),
+        ("keep-dates", s.keep_dates, sources["keep-dates"]),
+        ("jobs", jobs, sources["jobs"]),
+    ]
+    lines = [f"# config file: {tilde(cfg.path)}" + ("" if cfg.found else " (not found)")]
+    if cfg.presets:
+        lines.append(f"# presets: {', '.join(cfg.presets)}")
+    if preset:
+        lines.append(f"# using preset: {preset}")
+    lines.append("")
+    entries = [(f"{key} = {_toml(value)}", source) for key, value, source in rows]
+    width = max(len(e) for e, _ in entries)
+    for entry, source in entries:
+        if source == "default" and entry.startswith("jobs"):
+            source = "CPU count"
+        lines.append(entry if source == "default" else f"{entry:{width}}  # {source}")
+    return "\n".join(lines)
+
+
+def _toml(value: object) -> str:
+    match value:
+        case bool():
+            return "true" if value else "false"
+        case float():
+            return f"{value:g}"
+        case list():
+            return "[" + ", ".join(f'"{v}"' for v in value) + "]"
+    return str(value)
 
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:

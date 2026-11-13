@@ -49,10 +49,35 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `-n` | Dry run: only report savings |
 | `-j N` | Parallel jobs, default = CPU count |
 | `--install` | Install or upgrade the tools via MacPorts, svgo via npm |
+| `-p NAME` | Use a preset from the config file |
+| `-c FILE` | Read this config file instead of the default |
+| `--show-config` | Show the settings in force and where each comes from |
+
+Every option has a long name (`--lossy`, `--quality`, …); yes/no options also have a `--no-` form (`--no-lossy`) to turn off what a config file sets. `-b none` and `-a none` clear a list.
 
 Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). With `-l`, quality scales differ per encoder; check results before using `--replace`.
 
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
+
+## Configuration
+
+Defaults for the options can be set in `$XDG_CONFIG_HOME/imgopt/config.toml` (usually `~/.config/imgopt/config.toml`), using their long names. Named presets override them, and the command line overrides both:
+
+```toml
+quality = 70
+min-saving = 10
+
+[preset.for-web]          # imgopt -p for-web photos/
+lossy = true
+best = "all"              # or a list: ["avif", "webp"]
+exclude = "jxl"
+
+[preset.print]
+keep-meta = true
+best = "none"             # turn off a default set above
+```
+
+Settable: `lossy`, `quality`, `max`, `keep-meta`, `best`, `exclude`, `also`, `replace`, `min-saving`, `keep-dates`, `jobs`. `dry-run` can only be given on the command line. Unknown keys and bad values are errors (exit status 2). `imgopt --show-config` (with `-p` and other options as needed) prints the resulting settings as TOML, each value commented with where it came from.
 
 ## Development
 

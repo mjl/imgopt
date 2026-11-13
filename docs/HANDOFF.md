@@ -46,6 +46,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `-n` | Dry run: only report savings |
 | `-j N` | Parallel jobs, default = CPU count |
 | `--install` | Install or upgrade all tools via MacPorts, svgo via npm, then check them |
+| `-p NAME`, `-c FILE`, `--show-config` | Preset from the config file, another config file, show the settings in force |
 | `-h` | Help with examples. Running it with no arguments shows a suggested workflow |
 
 
@@ -63,13 +64,16 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. For rotated JPEGs only the orientation tag is written back, so they still display the right way up without leaking GPS or camera data. |
 | Converted files go next to the original | Never overwrites an existing file. `--replace` moves originals to the Trash, so they can be recovered. |
 | In-place overwrite of the file's contents, never interrupted by Ctrl-C | Keeps permissions, extended attributes and hard links, and the file is never left half-written. |
+| Config file in TOML at `$XDG_CONFIG_HOME/imgopt/` | TOML is read by the standard library (`tomllib`), allows comments, and presets map onto `[preset.NAME]` tables. `~/.config` rather than `~/Library/Application Support`, as usual for command-line tools. Keys are the long option names; values go through the same parsers as the command line. Options the config can set default to `argparse.SUPPRESS`, so only those actually given override it. `dry-run` is left out on purpose. |
 | Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
 
 ## How it works
 
 | Module | Role |
 | --- | --- |
-| `cli.py` | Options, validation, help text, runs the jobs in a thread pool |
+| `cli.py` | Options, help text, `--show-config`, runs the jobs in a thread pool |
+| `config.py` | Config file (TOML) and presets: loading, validation, precedence |
+| `options.py` | Option value parsing shared by the command line and the config file |
 | `files.py` | Finding images, in-place writes, atomic no-clobber placement, Trash (Send2Trash) |
 | `pipeline.py` | One file: optimize, convert, apply thresholds, write results |
 | `optimize.py` | Per-format tool chains; `Best` keeps the smallest result |
@@ -83,7 +87,7 @@ Each file is processed in a thread; the tools run as subprocesses. A user's file
 
 ## Testing
 
-- `tests/test_pipeline.py`, `test_cli.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio.
+- `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
 - `tests/test_real_tools.py` (marker `real`): generates a PNG and a JPEG, runs the real tools and checks that every output decodes. It is skipped if the tools are missing.
 - Checked by hand on macOS 15 with the MacPorts tools: every tool accepts the flags it's given, Ctrl-C leaves no half-written files or temp folders, and the bash and Python versions produce identical files across 11 option sets.
 

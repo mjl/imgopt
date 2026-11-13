@@ -47,6 +47,16 @@ def jpeg(orientation: int | None = None, big_endian: bool = False, size: int = 1
     return data[:at] + b"\xff\xfe" + struct.pack(">H", pad + 2) + b"\0" * pad + data[at:]
 
 
+@pytest.fixture(autouse=True)
+def config_home(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Never read the real ~/.config/imgopt: point XDG_CONFIG_HOME at an
+    empty folder; tests write their config to config_home / "imgopt"."""
+    home = tmp_path / "xdg"
+    (home / "imgopt").mkdir(parents=True)
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(home))
+    return home
+
+
 class Stubs:
     """The stand-in tools, their call log and the run helper."""
 

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.4.0 — 2026-11-13
+
+### Added
+- Config file `$XDG_CONFIG_HOME/imgopt/config.toml` (default `~/.config/imgopt/config.toml`), TOML: defaults for the options by long name, and named presets in `[preset.NAME]` tables.
+- `-p`, `--preset NAME`: use a preset. Order of precedence: built-in defaults, config file, preset, command line.
+- `-c`, `--config FILE`: use another config file.
+- `--show-config`: print the settings in force as TOML, with where each value comes from.
+- `--no-lossy`, `--no-max`, `--no-keep-meta`, `--no-replace`, `--no-keep-dates`: turn off what a config file sets.
+- `none` for `-b`/`-a`, to clear a list set in a config file.
+
+### Changed
+- Exit status 2 also covers config file errors.
+
 ## 0.3.1 — 2026-11-12
 
 ### Changed
