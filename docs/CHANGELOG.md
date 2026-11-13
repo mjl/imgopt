@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.6.0 — 2026-11-13
+
+### Added
+- `--make-droplet APP`: create a macOS app (AppleScript droplet) that optimizes the images and folders dropped on it, with the preset (`-p`) and config file (`-c`) given when it was made. It shows a notification with the summary, or a dialog if files couldn't be written; output goes to `~/Library/Logs/imgopt-droplet.log`.
+
 ## 0.5.0 — 2026-11-13
 
 ### Added

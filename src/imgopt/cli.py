@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from imgopt import __version__
+from imgopt import __version__, droplet
 from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
 from imgopt.install import install
@@ -60,6 +60,9 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
   -p, --preset NAME     use a named preset from the config file
   -c, --config FILE     config file (default: {tilde(default_path())})
       --show-config     show the settings in force and where they come from
+      --make-droplet APP
+                        create a macOS app that optimizes images and folders
+                        dropped on it, with -p and -c as given here
 
 The config file (TOML) sets defaults for the options above by their long
 names, e.g. quality = 70; presets in [preset.NAME] tables override them, and
@@ -127,6 +130,7 @@ def build_parser() -> Parser:
     p.add_argument("-p", "--preset", default=None)
     p.add_argument("-c", "--config", type=Path, default=None)
     p.add_argument("--show-config", action="store_true", default=False)
+    p.add_argument("--make-droplet", type=Path, default=None, metavar="APP")
     p.add_argument("--install", action="store_true", default=False)
     p.add_argument("-V", "--version", action="store_true", default=False)
     p.add_argument("-h", "--help", action="store_true", default=False)
@@ -162,6 +166,8 @@ def _main(argv: list[str]) -> int:
     if args.version:
         print(f"{ME} {__version__}")
         return 0
+    if args.make_droplet:
+        return _make_droplet(args)
     if args.install:
         if not install():
             return 1
@@ -182,6 +188,24 @@ def _main(argv: list[str]) -> int:
         return 2
     warn_missing()
     return run(args.paths, settings, options.jobs())
+
+
+def _make_droplet(args: argparse.Namespace) -> int:
+    if _given(args) or args.dry_run or args.paths or args.install or args.show_config:
+        warn("--make-droplet only takes -p and -c; put other options in a preset")
+        return 2
+    try:
+        resolve(load(args.config), args.preset, {}).settings()   # check the preset now, not on each drop
+    except (ConfigError, UsageError) as e:
+        warn(str(e))
+        return 2
+    try:
+        app = droplet.make(args.make_droplet, args.preset, args.config)
+    except OSError as e:
+        warn(str(e))
+        return 1
+    print(f"created {app}: drop images or folders on it (log: {tilde(droplet.LOG)})")
+    return 0
 
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:

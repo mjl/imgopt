@@ -60,6 +60,17 @@ Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smalle
 
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
 
+## Droplet
+
+```sh
+imgopt --make-droplet ~/Desktop/Optimize                  # plain lossless
+imgopt --make-droplet ~/Desktop/"For Web" -p for-web      # with a preset
+```
+
+This creates an app to drag images and folders onto, in Finder or the Dock. When done it shows a notification with the savings, or a dialog with a "Show Log" button if some files couldn't be written; the full output is in `~/Library/Logs/imgopt-droplet.log`. Other options go into a preset (see Configuration).
+
+The droplet runs the imgopt installation it was made with, so make it from the installed `imgopt` (`uv tool install .`), not from a development checkout, and make it again if you move that installation.
+
 ## Use from Python
 
 ```python

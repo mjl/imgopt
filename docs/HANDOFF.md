@@ -66,6 +66,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | In-place overwrite of the file's contents, never interrupted by Ctrl-C | Keeps permissions, extended attributes and hard links, and the file is never left half-written. |
 | Config file in TOML at `$XDG_CONFIG_HOME/imgopt/` | TOML is read by the standard library (`tomllib`), allows comments, and presets map onto `[preset.NAME]` tables. `~/.config` rather than `~/Library/Application Support`, as usual for command-line tools. Keys are the long option names; values go through the same parsers as the command line. Options the config can set default to `argparse.SUPPRESS`, so only those actually given override it. `dry-run` is left out on purpose. |
 | Library API is a thin layer | `optimize()`/`optimize_all()` run the same `pipeline.process_all` as the command line, with options validated like the config file. Library calls don't read the config file unless asked, so results don't depend on whose machine runs them. Warnings go to the `imgopt` logger (the CLI adds a stderr handler) and, through a context variable set in each worker, into that file's `Result`. |
+| Droplet as AppleScript compiled by `osacompile` | Needs nothing beyond macOS, can be generated per preset, and stays ad-hoc signed because the bundle isn't changed afterwards. It runs `sys.executable -m imgopt` of the installation that made it, so it doesn't depend on the PATH apps get. The shell command is in Python (`droplet.command`) and tested by running it, without AppleScript. |
 | Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
 
 ## How it works
@@ -83,13 +84,14 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
 | `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines and summary |
 | `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` |
+| `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
 | `install.py` | `--install` via MacPorts and npm |
 
 Each file is processed in a thread; the tools run as subprocesses. A user's file is only written if the result is smaller and passes the `-s` threshold. Converted files claim their name atomically (`O_EXCL`), then are written under a temporary name and renamed. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130.
 
 ## Testing
 
-- `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_api.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
+- `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_api.py`, `test_droplet.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
 - `tests/test_real_tools.py` (marker `real`): generates a PNG and a JPEG, runs the real tools and checks that every output decodes. It is skipped if the tools are missing.
 - Checked by hand on macOS 15 with the MacPorts tools: every tool accepts the flags it's given, Ctrl-C leaves no half-written files or temp folders, and the bash and Python versions produce identical files across 11 option sets.
 
@@ -111,7 +113,7 @@ Possible next steps, roughly by value:
 1. **Skip files already optimized with the same settings.** Re-running on a folder reprocesses everything, which is slow since mozjpeg runs on every JPEG. A cache in `~/Library/Caches/imgopt` keyed by path, size, modification time and settings would make repeat runs nearly instant; `--force` would bypass it.
 2. **Compare formats at equal visual quality for lossy `-b`.** Search each encoder's quality setting until a perceptual score (ssimulacra2 or butteraugli) matches the original, then compare sizes. MacPorts' libjxl has no `ssimulacra2` binary, so this needs a Python package or a build of it; check what exists first. This is what makes `-l -b --replace` trustworthy.
 3. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
-4. **Finder Quick Action or Shortcuts wrapper** for right-click → Optimize, like dragging onto ImageOptim.
+4. **Finder Quick Action** for right-click → Optimize. Dragging onto an icon is done (`--make-droplet`); a Quick Action could reuse `droplet.command()` in an Automator workflow.
 5. **Optional jpegli build in `--install`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
 6. Smaller items: `--json` output for scripting; animated GIF → AVIF (skipped now); PNG `eXIf` orientation; a live status line for single very large files.
 7. Run `--install` end to end on a Mac.
