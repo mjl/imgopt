@@ -4,6 +4,11 @@
 
 ### Changed
 - API: `best`, `exclude` and `also` take collections of format names (`best=["avif", "webp"]`), typed `Collection[Literal[...]]`; strings like `"avif,webp"` now raise `ValueError`.
+- Files are replaced by writing a temporary file next to them (`NAME.imgopt-tmp`) and renaming it, instead of overwriting their contents. Permissions are kept, but the file gets a new inode: other hard links keep the old contents, and extended attributes (Finder tags) are not carried over.
+- SIGTERM and SIGHUP stop the run cleanly like Ctrl-C (exit status 130).
+
+### Fixed
+- A failed or killed write (full disk, I/O error, SIGTERM) could leave the original truncated. The original now stays whole until the new file is complete.
 
 ## 0.7.0 — 2026-11-13
 

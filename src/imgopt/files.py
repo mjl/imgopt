@@ -67,14 +67,24 @@ def _is_image(name: str) -> bool:
     return os.path.splitext(name)[1].lower() in IMAGE_EXTS
 
 
-def write_in_place(src: Path, dest: Path) -> bool:
-    """Overwrite DEST's contents with SRC's, keeping its inode (permissions,
-    xattrs, hard links)."""
+def replace_file(src: Path, dest: Path) -> bool:
+    """Replace DEST by a copy of SRC, atomically: written under a temporary
+    name next to it, then renamed, so DEST is whole at any moment. Keeps
+    DEST's permissions, not its inode (hard links, xattrs); a read-only DEST
+    is left alone."""
+    if not os.access(dest, os.W_OK):
+        return False
+    tmp = dest.with_name(dest.name + TMP_SUFFIX)
     try:
-        with open(src, "rb") as i, open(dest, "wb") as o:
+        with open(src, "rb") as i, open(tmp, "wb") as o:
             shutil.copyfileobj(i, o)
+            o.flush()
+            os.fsync(o.fileno())
+        shutil.copymode(dest, tmp)
+        os.replace(tmp, dest)
         return True
     except OSError:
+        tmp.unlink(missing_ok=True)
         return False
 
 

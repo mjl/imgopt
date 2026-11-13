@@ -1,3 +1,7 @@
+import os
+import signal
+import time
+
 import pytest
 
 from imgopt import __version__
@@ -60,3 +64,16 @@ def test_version(capsys):
 def test_help(capsys):
     assert main(["-h"]) == 0
     assert "--best LIST" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGHUP])
+def test_terminated_like_ctrl_c(sig, capsys):
+    old = {s: signal.getsignal(s) for s in (signal.SIGTERM, signal.SIGHUP)}
+    try:
+        main(["-V"])
+        with pytest.raises(KeyboardInterrupt):
+            os.kill(os.getpid(), sig)
+            time.sleep(1)
+    finally:
+        for s, handler in old.items():
+            signal.signal(s, handler)

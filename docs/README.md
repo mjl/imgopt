@@ -3,6 +3,7 @@
 ImageOptim-style image optimizer for macOS, built on current command-line tools from MacPorts. Optimizes PNG, JPEG, GIF and SVG in place, lossless by default, and can convert to AVIF, WebP or JPEG XL.
 
 - A file is only replaced if the result is smaller; converted files never overwrite existing ones.
+- Files are replaced atomically (written under a temporary name, then renamed), so an original is never left half-written. Permissions are kept; other hard links to the file keep the old contents, and extended attributes are not carried over. Read-only files are left alone.
 - Metadata (EXIF, XMP, comments) is stripped by default; colour profiles and the rotation of JPEGs are kept, so photos still display the right way up.
 - `--replace` moves originals to the Trash, so they can be put back from Finder.
 
@@ -58,7 +59,7 @@ Every option has a long name (`--lossy`, `--quality`, …); yes/no options also 
 
 Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). Conversion to JPEG needs `-l` and an image without transparency; to GIF is lossless only for images with at most 256 colours and no partial transparency, else needs `-l`. An animated GIF becomes an APNG, or its first frame for AVIF and JPEG. With `-m`, `-b` also encodes a JPEG's pixels losslessly as AVIF and WebP, which can win for screenshots and graphics saved as JPEG. With `-l`, quality scales differ per encoder; check results before using `--replace`.
 
-In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
+In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C, SIGTERM or SIGHUP.
 
 ## Droplet
 

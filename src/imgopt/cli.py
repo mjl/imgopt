@@ -4,6 +4,7 @@ import argparse
 import contextlib
 import logging
 import os
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -147,8 +148,14 @@ def _given(args: argparse.Namespace) -> dict[str, Any]:
     return {k: v for k, v in given.items() if k in DEFAULTS}
 
 
+def _interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
 def main(argv: list[str] | None = None) -> int:
     _log_to_stderr()
+    for sig in (signal.SIGTERM, signal.SIGHUP):   # stop cleanly, like Ctrl-C
+        signal.signal(sig, _interrupt)
     try:
         rc = _main(sys.argv[1:] if argv is None else argv)
         sys.stdout.flush()   # surface a closed pipe here, not at exit

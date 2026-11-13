@@ -64,7 +64,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Keep a result only if smaller | Every candidate is compared, and the original is replaced only by a smaller, non-empty result. |
 | Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. For rotated JPEGs only the orientation tag is written back, so they still display the right way up without leaking GPS or camera data. |
 | Converted files go next to the original | Never overwrites an existing file. `--replace` moves originals to the Trash, so they can be recovered. |
-| In-place overwrite of the file's contents, never interrupted by Ctrl-C | Keeps permissions, extended attributes and hard links, and the file is never left half-written. |
+| Files are replaced by rename: written under a temporary name next to the original, synced, then renamed over it | The original is whole at any moment, also on a full disk, a crash or a kill. Permissions are kept; the inode is not, so other hard links keep the old contents and extended attributes are dropped (the user doesn't need them). Read-only files are left alone. |
 | Config file in TOML at `$XDG_CONFIG_HOME/imgopt/` | TOML is read by the standard library (`tomllib`), allows comments, and presets map onto `[preset.NAME]` tables. `~/.config` rather than `~/Library/Application Support`, as usual for command-line tools. Keys are the long option names; values go through the same parsers as the command line. Options the config can set default to `argparse.SUPPRESS`, so only those actually given override it. `dry-run` is left out on purpose. |
 | Library API is a thin layer | `optimize()`/`optimize_all()` run the same `pipeline.process_all` as the command line, with options validated like the config file. Library calls don't read the config file unless asked, so results don't depend on whose machine runs them. Warnings go to the `imgopt` logger (the CLI adds a stderr handler) and, through a context variable set in each worker, into that file's `Result`. |
 | Droplet as AppleScript compiled by `osacompile` | Needs nothing beyond macOS, can be generated per preset, and stays ad-hoc signed because the bundle isn't changed afterwards. It runs `sys.executable -m imgopt` of the installation that made it, so it doesn't depend on the PATH apps get. The shell command is in Python (`droplet.command`) and tested by running it, without AppleScript. |
@@ -77,7 +77,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `cli.py` | Options, help text, output; warnings to stderr |
 | `config.py` | Config file (TOML) and presets: loading, validation, precedence, `--show-config` |
 | `options.py` | Option value parsing shared by the command line and the config file |
-| `files.py` | Finding images, in-place writes, atomic no-clobber placement, Trash (Send2Trash) |
+| `files.py` | Finding images, atomic replacement of files, atomic no-clobber placement, Trash (Send2Trash) |
 | `pipeline.py` | `process_all` runs the files in a thread pool; `process` does one: optimize, convert, apply thresholds, write results |
 | `optimizers.py` | Per-format tool chains; `Best` keeps the smallest result |
 | `convert.py` | Format conversion: AVIF, WebP, JPEG XL via their encoders; PNG, JPEG, GIF via Pillow plus the optimizers |
@@ -88,7 +88,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
 | `install.py` | `--install` via MacPorts and npm |
 
-Each file is processed in a thread; the tools run as subprocesses. A user's file is only written if the result is smaller and passes the `-s` threshold. Converted files claim their name atomically (`O_EXCL`), then are written under a temporary name and renamed. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130.
+Each file is processed in a thread; the tools run as subprocesses. A user's file is only replaced if the result is smaller and passes the `-s` threshold: the result is written under a temporary name (`NAME.imgopt-tmp`) and renamed over it. Converted files claim their name atomically (`O_EXCL`), then are written the same way. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130. SIGTERM and SIGHUP are handled the same way, except that tools already running finish first.
 
 ## Testing
 

@@ -12,7 +12,7 @@ from pathlib import Path
 
 from imgopt.convert import encode
 from imgopt.exif import jpeg_orientation, set_orientation
-from imgopt.files import Placed, place_new, trash, write_in_place
+from imgopt.files import Placed, place_new, replace_file, trash
 from imgopt.optimizers import OPTIMIZERS, Best, mozjpeg_optimize
 from imgopt.report import Result, collect, display, pct, step, steps, warn
 from imgopt.settings import Settings
@@ -144,7 +144,7 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
         copies = []
         if not s.dry_run:
             if after < before:
-                if write_in_place(best.path, f):
+                if replace_file(best.path, f):
                     _keep_date(f, stat, s)
                 else:
                     warn(f"failed to write {display(name)}")

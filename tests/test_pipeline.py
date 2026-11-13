@@ -7,7 +7,7 @@ import pytest
 from conftest import jpeg
 from PIL import Image
 
-from imgopt.files import Placed, place_new
+from imgopt.files import Placed, place_new, replace_file
 from imgopt.pipeline import process, process_all
 from imgopt.report import Result, Status, Summary
 from imgopt.settings import Settings
@@ -20,12 +20,13 @@ def args_of(stubs, tool):
 def test_lossless_in_place(stubs, images, capsys):
     link = images / "hardlink.png"
     os.link(images / "a.png", link)
-    inode = (images / "a.png").stat().st_ino
+    (images / "a.png").chmod(0o600)
     rc, out, _ = stubs.run(str(images / "a.png"), capsys=capsys)
     assert rc == 0
     assert (images / "a.png").stat().st_size == 900
-    assert (images / "a.png").stat().st_ino == inode
-    assert link.stat().st_size == 900                  # hard link kept
+    assert (images / "a.png").stat().st_mode & 0o777 == 0o600   # permissions kept
+    assert link.stat().st_size == 1000                 # replaced by rename: the link keeps the old file
+    assert not list(images.glob("*.imgopt-tmp"))
     assert "--strip" in args_of(stubs, "oxipng")
     assert not stubs.calls("pngquant")                 # lossless: no pngquant
     assert "1 files, 1000 -> 900 bytes, saved 100 bytes (10.0%)" in out
@@ -269,6 +270,21 @@ def test_write_failure(stubs, images, capsys):
     rc, _, err = stubs.run(str(images / "a.png"), capsys=capsys)
     assert rc == 1
     assert "failed to write" in err
+    assert (images / "a.png").stat().st_size == 1000
+
+
+def test_replace_file_failure_keeps_original(tmp_path, monkeypatch):
+    src, dest = tmp_path / "new", tmp_path / "a.png"
+    src.write_bytes(b"new")
+    dest.write_bytes(b"original")
+
+    def fail(*args):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(os, "replace", fail)
+    assert not replace_file(src, dest)
+    assert dest.read_bytes() == b"original"
+    assert not list(tmp_path.glob("*.imgopt-tmp"))
 
 
 def test_missing_path(stubs, tmp_path, capsys):
