@@ -1,18 +1,20 @@
-"""Processing one file: optimize in place, convert, apply the thresholds,
+"""Processing files: optimize in place, convert, apply the thresholds,
 write the results."""
 
 import os
 import shutil
 import tempfile
 import threading
+from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
 from imgopt.convert import encode
 from imgopt.exif import jpeg_orientation, set_orientation
 from imgopt.files import Placed, place_new, trash, write_in_place
-from imgopt.optimize import OPTIMIZERS, Best, mozjpeg_optimize
-from imgopt.report import Result, display, pct, warn
+from imgopt.optimizers import OPTIMIZERS, Best, mozjpeg_optimize
+from imgopt.report import Result, collect, display, pct, warn
 from imgopt.settings import Settings
 
 
@@ -27,6 +29,36 @@ class Conversion:
 def file_type(path: Path) -> str:
     ext = path.suffix.lower().removeprefix(".")
     return "jpg" if ext == "jpeg" else ext
+
+
+def process_all(names: list[str], s: Settings, jobs: int) -> Iterator[tuple[str, Result | None]]:
+    """Process NAMES in JOBS threads, yielding (name, result) as each file
+    finishes. If the caller stops early (Ctrl-C, or leaving the loop), files
+    not started yet are dropped, and running jobs finish any write they
+    started."""
+    cancel = threading.Event()
+    pool = ThreadPoolExecutor(jobs)
+    try:
+        futures = {pool.submit(_process_one, name, s, cancel): name for name in names}
+        for future in as_completed(futures):
+            yield futures[future], future.result()
+    except BaseException:
+        cancel.set()
+        pool.shutdown(cancel_futures=True)
+        raise
+    pool.shutdown()
+
+
+def _process_one(name: str, s: Settings, cancel: threading.Event) -> Result | None:
+    with collect() as warnings:
+        try:
+            result = process(name, s, cancel)
+        except Exception as e:   # one bad file must not stop the run
+            warn(f"{name}: {e!r}")
+            result = Result(name, 0, 0, ok=False)
+    if result:
+        result.warnings = warnings
+    return result
 
 
 def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
@@ -99,6 +131,7 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
             after = before
 
         ok = True
+        copies = []
         if not s.dry_run:
             if after < before:
                 if write_in_place(best.path, f):
@@ -121,12 +154,13 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
                 match place_new(path, target):
                     case Placed.OK:
                         _keep_date(target, stat, s)
+                        copies.append(str(target))
                     case Placed.FAILED:
                         warn(f"failed to write {display(str(target))}")
                         ok = False
 
     if not win:
-        return Result(name, before, after, note, ok=ok)
+        return Result(name, before, after, note, ok=ok, copies=copies)
     kept = after
     if s.replace:
         kept = 0
@@ -135,7 +169,7 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
     note = f"[{ext} -> {win.fmt}: {win.target.name}]"
     if after < before:
         note += f", original {pct(before, after)}% smaller in place"
-    return Result(name, before, win.size, note, kept, ok)
+    return Result(name, before, win.size, note, kept, ok, str(win.target), copies)
 
 
 def _stripped(f: Path, orientation: int, tmp: Path) -> Path | None:

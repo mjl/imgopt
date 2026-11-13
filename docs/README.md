@@ -60,6 +60,20 @@ Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smalle
 
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C.
 
+## Use from Python
+
+```python
+import imgopt
+
+r = imgopt.optimize("photo.jpg", lossy=True, quality=70, best="avif,webp")
+print(r.before, r.after, r.saved, r.converted, r.warnings)
+
+for r in imgopt.optimize_all(["img/", "logo.png"], preset="for-web", jobs=4):
+    print(r.path, r.saved)
+```
+
+Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`), plus `dry_run=`, `preset=` and `config=`. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
+
 ## Configuration
 
 Defaults for the options can be set in `$XDG_CONFIG_HOME/imgopt/config.toml` (usually `~/.config/imgopt/config.toml`), using their long names. Named presets override them, and the command line overrides both:

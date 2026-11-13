@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 from PIL import Image
 
-from imgopt import files, optimize, tools
+from imgopt import files, optimizers, tools
 from imgopt.cli import main
 
 STUB = Path(__file__).with_name("stub_tool.py")
@@ -99,7 +99,7 @@ def stubs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Stubs:
     trash.mkdir()
     monkeypatch.setattr(files, "send2trash", lambda path: os.replace(path, trash / Path(path).name))
     # mozjpeg is in-process: stand in with "no gain" (returns its input)
-    monkeypatch.setattr(optimize.mozjpeg, "optimize", lambda data, copy: data)
+    monkeypatch.setattr(optimizers.mozjpeg, "optimize", lambda data, copy: data)
     tools.which.cache_clear()
     yield Stubs(bin_dir, tmp_path / "calls.log", monkeypatch)
     tools.which.cache_clear()

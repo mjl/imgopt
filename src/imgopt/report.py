@@ -1,15 +1,33 @@
-"""Messages, progress lines and the final summary."""
+"""Warnings, results, progress lines and the final summary."""
 
-import sys
-import threading
-from dataclasses import dataclass
+import logging
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 
-_lock = threading.Lock()
+# Warnings go to this logger (the command line prints them to stderr) and to
+# the collecting list of the file being processed, if any
+log = logging.getLogger("imgopt")
+log.addHandler(logging.NullHandler())
+_collected: ContextVar[list[str] | None] = ContextVar("imgopt_warnings", default=None)
 
 
 def warn(msg: str) -> None:
-    with _lock:
-        print(f"imgopt: {msg}", file=sys.stderr, flush=True)
+    if (collected := _collected.get()) is not None:
+        collected.append(msg)
+    log.warning(msg)
+
+
+@contextmanager
+def collect() -> Iterator[list[str]]:
+    """Collect the warnings issued in this thread inside the with block."""
+    warnings: list[str] = []
+    token = _collected.set(warnings)
+    try:
+        yield warnings
+    finally:
+        _collected.reset(token)
 
 
 def pct(before: int, after: int) -> str:
@@ -22,12 +40,20 @@ def display(path: str) -> str:
 
 @dataclass
 class Result:
+    """What happened to one file (in a dry run: what would have)."""
     path: str
-    before: int
-    after: int
+    before: int                     # size of the file
+    after: int                      # size of its smallest version: the file, or its conversion
     note: str = ""
-    kept: int = 0      # size of an original left next to its converted copy
-    ok: bool = True    # False if something couldn't be written
+    kept: int = 0                   # size of an original left next to its converted copy
+    ok: bool = True                 # False if something couldn't be written
+    converted: str | None = None    # --best: the converted copy that won
+    copies: list[str] = field(default_factory=list)      # --also: the extra copies written
+    warnings: list[str] = field(default_factory=list)
+
+    @property
+    def saved(self) -> int:
+        return self.before - self.after
 
 
 class Summary:
@@ -60,8 +86,7 @@ class Summary:
             line = f"    --   {r.before:8d}             {name}"
         if self.progress:
             line = f"[{self.done:{len(str(self.total))}d}/{self.total}] {line}"
-        with _lock:
-            print(line, flush=True)
+        print(line, flush=True)
 
     def finish(self) -> None:
         if not self.files:

@@ -227,6 +227,14 @@ def test_skipped_paths(stubs, images, capsys):
     assert "UPPER.JPEG" in out
 
 
+def test_same_file_twice(stubs, images, capsys):
+    os.link(images / "a.png", images / "hardlink.png")
+    rc, out, _ = stubs.run(str(images), str(images / "a.png"), capsys=capsys)
+    assert rc == 0
+    assert "4 files" in out
+    assert len(stubs.calls("oxipng")) == 1
+
+
 def test_leading_dash_path(stubs, images, capsys, monkeypatch):
     monkeypatch.chdir(images)
     os.rename("a.png", "-a.png")

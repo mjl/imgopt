@@ -16,8 +16,10 @@ TMP_SUFFIX = ".imgopt-tmp"
 
 
 def find_images(roots: list[str]) -> tuple[list[str], bool]:
-    """Image files under ROOTS (symlinks not followed, SKIP_DIRS pruned), and
-    whether all roots could be read."""
+    """Image files under ROOTS (symlinks not followed, SKIP_DIRS pruned), each
+    file once even if reached by two paths or hard links (parallel jobs on
+    one file would read it while it is rewritten), and whether all roots
+    could be read."""
     files: list[str] = []
     ok = True
 
@@ -35,7 +37,21 @@ def find_images(roots: list[str]) -> tuple[list[str], bool]:
             files.extend(_walk(root, onerror))
         elif _is_image(root) and not os.path.islink(root):
             files.append(root)
-    return files, ok
+    return _unique(files), ok
+
+
+def _unique(files: list[str]) -> list[str]:
+    seen, unique = set(), []
+    for name in files:
+        try:
+            st = os.stat(name)
+        except OSError:
+            unique.append(name)    # reported when processed
+            continue
+        if (st.st_dev, st.st_ino) not in seen:
+            seen.add((st.st_dev, st.st_ino))
+            unique.append(name)
+    return unique
 
 
 def _walk(root: str, onerror: Callable[[OSError], None]) -> Iterator[str]:

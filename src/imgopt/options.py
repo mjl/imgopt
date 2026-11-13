@@ -7,7 +7,7 @@ import re
 from imgopt.settings import FORMATS
 
 
-class UsageError(Exception):
+class UsageError(ValueError):
     pass
 
 

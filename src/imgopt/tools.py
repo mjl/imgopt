@@ -7,6 +7,8 @@ import shutil
 import subprocess
 from pathlib import Path
 
+from imgopt.report import warn
+
 # MacPorts' directories, searched before PATH
 EXTRA_PATH: tuple[str, ...] = ("/opt/local/bin", "/opt/local/sbin")
 
@@ -22,6 +24,13 @@ def which(name: str) -> str | None:
 
 def have(name: str) -> bool:
     return which(name) is not None
+
+
+def warn_missing() -> None:
+    """Warn about missing tools that a whole format depends on."""
+    for tool, kind in (("oxipng", "PNG"), ("gifsicle", "GIF"), ("svgo", "SVG")):
+        if not have(tool):
+            warn(f"{tool} not found, {kind} files will be skipped (run: imgopt --install)")
 
 
 def run(name: str, *args: str | int | Path, stdout: Path | None = None) -> bool:

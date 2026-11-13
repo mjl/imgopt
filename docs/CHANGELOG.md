@@ -1,12 +1,18 @@
 # Changelog
 
-## Unreleased
+## 0.5.0 — 2026-11-13
 
 ### Added
+- Use as a library: `imgopt.optimize(path, **options)` and `imgopt.optimize_all(paths, **options)`, returning `Result`s (sizes, converted copy, extra copies, warnings). Options are the long option names; the config file is only read when `preset=` or `config=` is given. Typed (`py.typed`).
 - `-V`, `--version`.
 
 ### Changed
-- The version is kept in `src/imgopt/__init__.py` (read by the build) and has the release date appended, e.g. `0.4.1.20261113`.
+- Warnings go through the `imgopt` logger; the command line prints them as before.
+- The version is kept in `src/imgopt/__init__.py` (read by the build) and has the release date appended, e.g. `0.5.0.20261113`.
+- `optimize.py` renamed to `optimizers.py`, so `imgopt.optimize` can be the function.
+
+### Fixed
+- A file reached twice (`imgopt img img/a.png`, or hard links within a folder) was processed by two parallel jobs, one of which could read it while the other rewrote it. Each file is now processed once.
 
 ## 0.4.1 — 2026-11-13
 

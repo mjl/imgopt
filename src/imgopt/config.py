@@ -48,7 +48,7 @@ _LISTS: dict[str, Callable[[list[str]], object]] = {
 }
 
 
-class ConfigError(Exception):
+class ConfigError(ValueError):
     pass
 
 
@@ -95,16 +95,17 @@ def load(path: Path | None = None) -> Config:
     presets = data.pop("preset", {})
     if not isinstance(presets, dict):
         raise ConfigError(f"{where}: presets go in tables, e.g. [preset.web]")
-    cfg.defaults = _options(data, where)
+    cfg.defaults = validate(data, where)
     for name, table in presets.items():
         if not isinstance(table, dict):
             raise ConfigError(f"{where}: presets go in tables, e.g. [preset.{name}]")
-        cfg.presets[name] = _options(table, f"{where} [preset.{name}]")
+        cfg.presets[name] = validate(table, f"{where} [preset.{name}]")
     return cfg
 
 
-def _options(table: dict, where: str) -> dict[str, object]:
-    """TABLE's option values, validated; keys may use - or _."""
+def validate(table: dict, where: str) -> dict[str, object]:
+    """TABLE's option values, validated (errors name WHERE); keys may use
+    - or _."""
     options = {}
     for raw, value in table.items():
         key = raw.replace("_", "-")

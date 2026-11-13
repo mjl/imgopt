@@ -1,10 +1,10 @@
 """Command line: options, validation, running the jobs."""
 
 import argparse
+import contextlib
+import logging
 import os
 import sys
-import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from imgopt import __version__
@@ -12,10 +12,10 @@ from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, ti
 from imgopt.files import find_images
 from imgopt.install import install
 from imgopt.options import UsageError, int_range, percent
-from imgopt.pipeline import process
-from imgopt.report import Result, Summary, warn
+from imgopt.pipeline import process_all
+from imgopt.report import Summary, log, warn
 from imgopt.settings import Settings
-from imgopt.tools import have
+from imgopt.tools import have, warn_missing
 
 ME = "imgopt"
 
@@ -140,6 +140,7 @@ def _given(args: argparse.Namespace) -> dict[str, object]:
 
 
 def main(argv: list[str] | None = None) -> int:
+    _log_to_stderr()
     try:
         rc = _main(sys.argv[1:] if argv is None else argv)
         sys.stdout.flush()   # surface a closed pipe here, not at exit
@@ -178,37 +179,32 @@ def _main(argv: list[str]) -> int:
     if not args.paths:
         print(usage())
         return 2
-    for tool, kind in (("oxipng", "PNG"), ("gifsicle", "GIF"), ("svgo", "SVG")):
-        if not have(tool):
-            warn(f"{tool} not found, {kind} files will be skipped (run: {ME} --install)")
+    warn_missing()
     return run(args.paths, settings, options.jobs())
 
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:
     files, ok = find_images(paths)
     summary = Summary(settings.dry_run, len(files), progress=sys.stdout.isatty())
-    cancel = threading.Event()
-    pool = ThreadPoolExecutor(jobs)
     try:
-        futures = [pool.submit(_process, name, settings, cancel) for name in files]
-        for future in as_completed(futures):
-            result = future.result()
-            summary.complete(result)
-            if result:
-                ok &= result.ok
+        with contextlib.closing(process_all(files, settings, jobs)) as results:
+            for _, result in results:
+                summary.complete(result)
+                if result:
+                    ok &= result.ok
     except KeyboardInterrupt:
-        # running jobs finish any write they started, then stop
-        cancel.set()
-        pool.shutdown(cancel_futures=True)
         return 130
-    pool.shutdown()
     summary.finish()
     return 0 if ok else 1
 
 
-def _process(name: str, settings: Settings, cancel: threading.Event) -> Result | None:
-    try:
-        return process(name, settings, cancel)
-    except Exception as e:   # one bad file must not stop the run
-        warn(f"{name}: {e!r}")
-        return Result(name, 0, 0, ok=False)
+class _Stderr(logging.Handler):
+    """Warnings as "imgopt: message" on the current sys.stderr."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        print(f"{ME}: {record.getMessage()}", file=sys.stderr, flush=True)
+
+
+def _log_to_stderr() -> None:
+    if not any(isinstance(h, _Stderr) for h in log.handlers):
+        log.addHandler(_Stderr())
