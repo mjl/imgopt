@@ -19,6 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
+from imgopt.settings import Settings
 
 # The options a config file may set, with their built-in defaults
 DEFAULTS: dict[str, object] = {
@@ -134,10 +135,65 @@ def _value(key: str, value: object) -> object:
     return value
 
 
-def resolve(cfg: Config, preset: str | None, cli: dict[str, object]) -> tuple[dict[str, object], dict[str, str]]:
+@dataclass
+class Resolved:
+    """The option values in force, and where each came from."""
+    cfg: Config
+    preset: str | None
+    values: dict[str, object]
+    sources: dict[str, str]
+    order: list[str]              # the sources, least specific first
+
+    def settings(self, dry_run: bool = False) -> Settings:
+        v = self.values
+        s = Settings(
+            lossy=v["lossy"], quality=v["quality"], max_effort=v["max"], keep_meta=v["keep-meta"],
+            best=parse_best(v["best"], v["exclude"]), also=parse_also(v["also"]), replace=v["replace"],
+            min_saving=v["min-saving"], dry_run=dry_run, keep_dates=v["keep-dates"],
+        )
+        if s.replace and not s.best:
+            raise UsageError("--replace needs --best")
+        return s
+
+    def jobs(self) -> int:
+        return self.values["jobs"] or os.process_cpu_count() or 4
+
+    def show(self) -> str:
+        """The settings in force as config-file TOML, each commented with
+        where it came from unless that is the built-in default. --best is
+        shown with --exclude applied."""
+        s = self.settings()
+        values = {**self.values, "best": list(s.best), "also": list(s.also), "jobs": self.jobs()}
+        sources = {**self.sources, "best": max(self.sources["best"], self.sources["exclude"], key=self.order.index)}
+        if sources["jobs"] == "default":
+            sources["jobs"] = "CPU count"
+        del values["exclude"]
+        lines = [f"# config file: {tilde(self.cfg.path)}" + ("" if self.cfg.found else " (not found)")]
+        if self.cfg.presets:
+            lines.append(f"# presets: {', '.join(self.cfg.presets)}")
+        if self.preset:
+            lines.append(f"# using preset: {self.preset}")
+        lines.append("")
+        entries = [(f"{key} = {_toml(value)}", sources[key]) for key, value in values.items()]
+        width = max(len(e) for e, _ in entries)
+        lines += [e if src == "default" else f"{e:{width}}  # {src}" for e, src in entries]
+        return "\n".join(lines)
+
+
+def _toml(value: object) -> str:
+    match value:
+        case bool():
+            return "true" if value else "false"
+        case float():
+            return f"{value:g}"
+        case list():
+            return "[" + ", ".join(f'"{v}"' for v in value) + "]"
+    return str(value)
+
+
+def resolve(cfg: Config, preset: str | None, cli: dict[str, object]) -> Resolved:
     """Option values in force: built-in defaults, overridden by the config
-    file, then by PRESET, then by the command line (CLI). Also returns
-    where each value came from."""
+    file, then by PRESET, then by the command line (CLI)."""
     layers = [("default", DEFAULTS), ("config", cfg.defaults)]
     if preset is not None:
         if preset not in cfg.presets:
@@ -149,4 +205,4 @@ def resolve(cfg: Config, preset: str | None, cli: dict[str, object]) -> tuple[di
     for source, layer in layers:
         for key, value in layer.items():
             values[key], sources[key] = value, source
-    return values, sources
+    return Resolved(cfg, preset, values, sources, [source for source, _ in layers])

@@ -16,10 +16,8 @@ def encode(src: Path, src_ext: str, fmt: str, out: Path, s: Settings, *, lossy: 
     speed, effort = (3, 9) if s.max_effort else (6, 7)
     q = s.quality
     match fmt:
-        case "avif":
+        case "avif" if src_ext != "gif":
             meta = [] if keep else ["--ignore-exif", "--ignore-xmp"]
-            if src_ext == "gif":
-                return False
             if lossy:
                 ok = run("avifenc", "-q", q, "-s", speed, *meta, src, out)
             elif src_ext == "png":

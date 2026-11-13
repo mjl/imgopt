@@ -4,7 +4,8 @@ from pathlib import Path
 import pytest
 
 from imgopt.cli import main
-from imgopt.config import default_path
+from imgopt.config import Config, default_path, resolve
+from imgopt.settings import Settings
 
 CONFIG = """
 quality = 70
@@ -40,6 +41,10 @@ def test_default_path(monkeypatch, tmp_path):
     assert default_path() == tmp_path / "imgopt" / "config.toml"
     monkeypatch.setenv("XDG_CONFIG_HOME", "relative")    # ignored, as the XDG spec says
     assert default_path() == Path.home() / ".config" / "imgopt" / "config.toml"
+
+
+def test_defaults_match_settings():
+    assert resolve(Config(Path("none")), None, {}).settings() == Settings()
 
 
 def test_no_config_file(capsys):

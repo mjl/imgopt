@@ -17,7 +17,7 @@ Alternatives considered: patching the app's bundled tools (possible but fragile 
 
 ## Current state
 
-`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh`, which is still in the repo for comparison. On the test images both versions produce byte-identical files, except JPEGs, which mozjpeg makes smaller.
+`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
 
 Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Tests: `uv run pytest`.
 

@@ -111,7 +111,7 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
                     case Placed.OK:
                         _keep_date(win.target, stat, s)
                     case Placed.EXISTS:
-                        warn(f"{display(str(win.target))} exists, not overwriting (would be {win.size} bytes)")
+                        _exists(win)
                         win = None
                     case Placed.FAILED:
                         warn(f"failed to write {display(str(win.target))}")
@@ -149,6 +149,10 @@ def _stripped(f: Path, orientation: int, tmp: Path) -> Path | None:
     return out if set_orientation(out, orientation) else None
 
 
+def _exists(win: Conversion) -> None:
+    warn(f"{display(str(win.target))} exists, not overwriting (would be {win.size} bytes)")
+
+
 def _keep_date(path: Path, stat: os.stat_result, s: Settings) -> None:
     """--keep-dates: give PATH the original's access and modification times."""
     if s.keep_dates:
@@ -169,7 +173,7 @@ def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Sett
             if csize < (win.size if win else size):
                 win = Conversion(out, csize, fmt, f.with_suffix(f".{fmt}"))
     if win and win.target.exists():
-        warn(f"{display(str(win.target))} exists, not overwriting (would be {win.size} bytes)")
+        _exists(win)
         return None
     return win
 

@@ -1,6 +1,7 @@
 import pytest
 
-from imgopt.cli import UsageError, main, parse_also, parse_best
+from imgopt.cli import main
+from imgopt.options import UsageError, parse_also, parse_best
 
 
 @pytest.mark.parametrize(("best", "exclude", "expected"), [

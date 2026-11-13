@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.4.1 — 2026-11-13
+
+### Removed
+- The bash version `imgopt.sh`; it is in the history (0.1.x) if needed.
+
+### Changed
+- Internal cleanup, no change in behaviour: building the settings and `--show-config` moved from `cli.py` to `config.py`.
+
 ## 0.4.0 — 2026-11-13
 
 ### Added

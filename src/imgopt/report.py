@@ -55,7 +55,7 @@ class Summary:
             self.nkept += 1
         name = display(r.path) + (f"  {r.note}" if r.note else "")
         if r.after < r.before:
-            line = f"{(r.before - r.after) * 100 / r.before:6.1f}%  {r.before:8d} -> {r.after:8d}  {name}"
+            line = f"{pct(r.before, r.after):>6}%  {r.before:8d} -> {r.after:8d}  {name}"
         else:
             line = f"    --   {r.before:8d}             {name}"
         if self.progress:

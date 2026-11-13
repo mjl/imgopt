@@ -1,5 +1,6 @@
 """Finding and running the external image tools."""
 
+import contextlib
 import functools
 import os
 import shutil
@@ -32,13 +33,8 @@ def run(name: str, *args: str | int | Path, stdout: Path | None = None) -> bool:
     cmd = [exe, *map(_arg, args)]
     env = {**os.environ, "PATH": search_path()}   # e.g. svgo needs node
     try:
-        if stdout is None:
-            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                  stderr=subprocess.DEVNULL, env=env)
-        else:
-            with open(stdout, "wb") as out:
-                proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out,
-                                      stderr=subprocess.DEVNULL, env=env)
+        with open(stdout, "wb") if stdout else contextlib.nullcontext(subprocess.DEVNULL) as out:
+            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, env=env)
     except OSError:
         return False
     return proc.returncode == 0

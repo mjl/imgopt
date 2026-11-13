@@ -7,10 +7,10 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
-from imgopt.config import DEFAULTS, Config, ConfigError, default_path, load, resolve, tilde
+from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
 from imgopt.install import install
-from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
+from imgopt.options import UsageError, int_range, percent
 from imgopt.pipeline import process
 from imgopt.report import Result, Summary, warn
 from imgopt.settings import Settings
@@ -161,22 +161,13 @@ def _main(argv: list[str]) -> int:
             return 0
         print()
     try:
-        cfg = load(args.config)
-        values, sources = resolve(cfg, args.preset, _given(args))
-        settings = Settings(
-            lossy=values["lossy"], quality=values["quality"], max_effort=values["max"],
-            keep_meta=values["keep-meta"], best=parse_best(values["best"], values["exclude"]),
-            also=parse_also(values["also"]), replace=values["replace"], min_saving=values["min-saving"],
-            dry_run=args.dry_run, keep_dates=values["keep-dates"],
-        )
-        if settings.replace and not settings.best:
-            raise UsageError("--replace needs --best")
+        options = resolve(load(args.config), args.preset, _given(args))
+        settings = options.settings(args.dry_run)
     except (ConfigError, UsageError) as e:
         warn(str(e))
         return 2
-    jobs = values["jobs"] or os.process_cpu_count() or 4
     if args.show_config:
-        print(show_config(cfg, args.preset, settings, jobs, sources))
+        print(options.show())
         return 0
     if not args.paths:
         print(usage())
@@ -184,49 +175,7 @@ def _main(argv: list[str]) -> int:
     for tool, kind in (("oxipng", "PNG"), ("gifsicle", "GIF"), ("svgo", "SVG")):
         if not have(tool):
             warn(f"{tool} not found, {kind} files will be skipped (run: {ME} --install)")
-    return run(args.paths, settings, jobs)
-
-
-def show_config(cfg: Config, preset: str | None, s: Settings, jobs: int, sources: dict[str, str]) -> str:
-    """The settings in force as config-file TOML, each commented with where
-    it came from unless that is the built-in default."""
-    order = ["default", "config", f"preset {preset}", "command line"]
-    rows = [
-        ("lossy", s.lossy, sources["lossy"]),
-        ("quality", s.quality, sources["quality"]),
-        ("max", s.max_effort, sources["max"]),
-        ("keep-meta", s.keep_meta, sources["keep-meta"]),
-        ("best", list(s.best), max(sources["best"], sources["exclude"], key=order.index)),
-        ("also", list(s.also), sources["also"]),
-        ("replace", s.replace, sources["replace"]),
-        ("min-saving", s.min_saving, sources["min-saving"]),
-        ("keep-dates", s.keep_dates, sources["keep-dates"]),
-        ("jobs", jobs, sources["jobs"]),
-    ]
-    lines = [f"# config file: {tilde(cfg.path)}" + ("" if cfg.found else " (not found)")]
-    if cfg.presets:
-        lines.append(f"# presets: {', '.join(cfg.presets)}")
-    if preset:
-        lines.append(f"# using preset: {preset}")
-    lines.append("")
-    entries = [(f"{key} = {_toml(value)}", source) for key, value, source in rows]
-    width = max(len(e) for e, _ in entries)
-    for entry, source in entries:
-        if source == "default" and entry.startswith("jobs"):
-            source = "CPU count"
-        lines.append(entry if source == "default" else f"{entry:{width}}  # {source}")
-    return "\n".join(lines)
-
-
-def _toml(value: object) -> str:
-    match value:
-        case bool():
-            return "true" if value else "false"
-        case float():
-            return f"{value:g}"
-        case list():
-            return "[" + ", ".join(f'"{v}"' for v in value) + "]"
-    return str(value)
+    return run(args.paths, settings, options.jobs())
 
 
 def run(paths: list[str], settings: Settings, jobs: int) -> int:
