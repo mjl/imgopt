@@ -76,14 +76,14 @@ The droplet runs the imgopt installation it was made with, so make it from the i
 ```python
 import imgopt
 
-r = imgopt.optimize("photo.jpg", lossy=True, quality=70, best="avif,webp")
+r = imgopt.optimize("photo.jpg", lossy=True, quality=70, best=["avif", "webp"])
 print(r.before, r.after, r.saved, r.converted, r.warnings)
 
 for r in imgopt.optimize_all(["img/", "logo.png"], preset="for-web", jobs=4):
     print(r.path, r.saved)
 ```
 
-Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`), plus `dry_run=`, `preset=` and `config=`. They are typed and documented in `imgopt.Options`, so IDEs complete and check them. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
+Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`); `best`, `exclude` and `also` take collections of format names (`best=["all"]`, `exclude={"jxl"}`). Plus `dry_run=`, `preset=` and `config=`. They are typed and documented in `imgopt.Options`, so IDEs complete and check them. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
 
 ## Configuration
 

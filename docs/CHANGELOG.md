@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- API: `best`, `exclude` and `also` take collections of format names (`best=["avif", "webp"]`), typed `Collection[Literal[...]]`; strings like `"avif,webp"` now raise `ValueError`.
+
 ## 0.7.0 — 2026-11-13
 
 ### Added

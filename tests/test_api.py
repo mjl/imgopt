@@ -1,12 +1,13 @@
 import inspect
+from typing import get_args
 
 import pytest
 
 import imgopt
-from imgopt.api import Options
+from imgopt.api import Format, Options
 from imgopt.config import DEFAULTS
 from imgopt.pipeline import process_all
-from imgopt.settings import Settings
+from imgopt.settings import FORMATS, Settings
 
 
 def oxipng_calls(stubs) -> int:
@@ -23,7 +24,7 @@ def test_optimize(stubs, images):
 def test_options(stubs, images):
     stubs.ratio("cwebp", "0.5")
     stubs.ratio("avifenc", "0.6")
-    r = imgopt.optimize(str(images / "a.png"), lossy=True, quality=60, best=("webp",), also="avif",
+    r = imgopt.optimize(str(images / "a.png"), lossy=True, quality=60, best=("webp",), also={"avif"},
                         keep_meta=True)
     assert "--quality=40-60" in [a for c in stubs.calls("pngquant") for a in c]
     assert "--strip" not in [a for c in stubs.calls("oxipng") for a in c]
@@ -40,7 +41,7 @@ def test_dry_run(stubs, images):
 
 def test_warnings_are_collected(stubs, images, caplog):
     (images / "a.webp").write_bytes(b"mine")
-    r = imgopt.optimize(images / "a.png", best="webp")
+    r = imgopt.optimize(images / "a.png", best=["webp"])
     assert r.converted is None
     assert r.warnings == [f"{images}/a.webp exists, not overwriting (would be 810 bytes)"]
     assert r.warnings[0] in caplog.text                  # and logged
@@ -51,6 +52,9 @@ def test_warnings_are_collected(stubs, images, caplog):
     ({"lossy": "yes"}, "lossy: must be true or false"),
     ({"replace": True}, "--replace needs --best"),
     ({"preset": "web"}, "unknown preset 'web'"),
+    ({"best": "webp"}, "best: must be a collection of formats"),
+    ({"also": 1}, "also: must be a collection of formats"),
+    ({"exclude": ["tiff"]}, "unknown format 'tiff'"),
 ])
 def test_bad_options(stubs, images, options, message):
     with pytest.raises(ValueError, match=message):
@@ -115,6 +119,10 @@ def test_leaving_the_loop_drops_pending_files(stubs, tmp_path):
 
 def test_public_names():
     assert imgopt.__all__ == ["Options", "Result", "__version__", "optimize", "optimize_all"]
+
+
+def test_format_names():
+    assert get_args(Format.__value__) == FORMATS
 
 
 def test_options_match_config():

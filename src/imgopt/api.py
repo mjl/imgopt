@@ -5,7 +5,7 @@
     r = imgopt.optimize("photo.jpg", lossy=True, quality=70)
     print(r.before, r.after, r.saved, r.converted)
 
-    for r in imgopt.optimize_all(["img/", "logo.png"], best="all", jobs=4):
+    for r in imgopt.optimize_all(["img/", "logo.png"], best=["all"], jobs=4):
         ...
 
 Warnings go to the "imgopt" logger, and to each Result's warnings.
@@ -13,9 +13,9 @@ Warnings go to the "imgopt" logger, and to each Result's warnings.
 
 import errno
 import os
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable
 from pathlib import Path
-from typing import Any, TypedDict, Unpack
+from typing import Any, Literal, TypedDict, Unpack
 
 from imgopt.config import Config, default_path, load, resolve, validate
 from imgopt.files import find_images
@@ -25,7 +25,9 @@ from imgopt.settings import Settings
 from imgopt.tools import warn_missing
 
 type PathLike = str | os.PathLike[str]
-type Formats = str | Sequence[str]   # "avif,webp" or ["avif", "webp"]
+type Format = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # settings.FORMATS
+
+_LISTS = ("best", "exclude", "also")
 
 
 class Options(TypedDict, total=False):
@@ -42,13 +44,13 @@ class Options(TypedDict, total=False):
     keep_meta: bool
     """Keep EXIF, XMP and comments. By default they are stripped; colour
     profiles and the rotation of JPEGs are kept."""
-    best: Formats
-    """Also try these formats ("avif", "webp", "jxl", "png", "jpg", "gif",
-    "all", "-jxl" to leave one out, "none"); the smallest is written next
-    to the original if it beats the optimized file."""
-    exclude: Formats
-    """Formats to leave out of best; alone, implies best="all"."""
-    also: Formats
+    best: Collection[Format | Literal["all"]]
+    """Also try these formats, e.g. ["avif", "webp"] or ["all"]; the
+    smallest is written next to the original if it beats the optimized
+    file. [] turns it off."""
+    exclude: Collection[Format]
+    """Formats to leave out of best; alone, implies best=["all"]."""
+    also: Collection[Format]
     """Always write copies in these formats next to the original."""
     replace: bool
     """With best: move the original to the Trash when another format wins."""
@@ -72,7 +74,7 @@ def optimize(path: PathLike, **options: Unpack[Options]) -> Result:
     Args:
         path: A PNG, JPEG, GIF or SVG file.
         **options: See Options, e.g. lossy=True, quality=70,
-            best="avif,webp", min_saving=5, preset="web".
+            best=["avif", "webp"], min_saving=5, preset="web".
 
     Returns:
         A Result: sizes before and after, the converted copy and extra
@@ -127,8 +129,13 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
 def _settings(options: dict[str, Any]) -> tuple[Settings, int]:
     preset, config = options.pop("preset", None), options.pop("config", None)
     dry_run = options.pop("dry_run", False)
-    given = validate({k: v if isinstance(v, str) or not isinstance(v, Sequence) else list(v)
-                      for k, v in options.items() if v is not None}, "imgopt")
+    for key in _LISTS:
+        value = options.get(key)
+        if isinstance(value, str) or not isinstance(value, Collection | None):
+            raise ValueError(f'{key}: must be a collection of formats, e.g. ["avif", "webp"]')  # noqa: TRY004
+        if value is not None:
+            options[key] = list(value)
+    given = validate({k: v for k, v in options.items() if v is not None}, "imgopt")
     cfg = load(Path(config) if config else None) if preset or config else Config(default_path())
     resolved = resolve(cfg, preset, given)
     return resolved.settings(dry_run), resolved.jobs()
