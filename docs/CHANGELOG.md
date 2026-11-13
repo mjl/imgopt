@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- `-V`, `--version`.
+
+### Changed
+- The version is kept in `src/imgopt/__init__.py` (read by the build) and has the release date appended, e.g. `0.4.1.20261113`.
+
 ## 0.4.1 — 2026-11-13
 
 ### Removed

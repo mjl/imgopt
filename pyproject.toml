@@ -1,6 +1,6 @@
 [project]
 name = "imgopt"
-version = "0.4.1"
+dynamic = ["version"]
 description = "ImageOptim-style image optimizer built on current command-line tools (MacPorts)"
 readme = "docs/README.md"
 requires-python = ">=3.13"
@@ -21,6 +21,13 @@ imgopt = "imgopt.cli:main"
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "src/imgopt/__init__.py"
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = ["real: needs the real image tools (MacPorts)"]
+
+[tool.uv]
+# the version is read from __init__.py: reinstall when it changes
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/imgopt/__init__.py" }]

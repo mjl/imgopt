@@ -51,6 +51,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `--install` | Install or upgrade the tools via MacPorts, svgo via npm |
 | `-p NAME` | Use a preset from the config file |
 | `-c FILE` | Read this config file instead of the default |
+| `-V` | Show the version |
 | `--show-config` | Show the settings in force and where each comes from |
 
 Every option has a long name (`--lossy`, `--quality`, …); yes/no options also have a `--no-` form (`--no-lossy`) to turn off what a config file sets. `-b none` and `-a none` clear a list.

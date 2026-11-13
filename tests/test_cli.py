@@ -1,5 +1,6 @@
 import pytest
 
+from imgopt import __version__
 from imgopt.cli import main
 from imgopt.options import UsageError, parse_also, parse_best
 
@@ -49,6 +50,11 @@ def test_no_paths(capsys):
 def test_no_arguments_suggests(capsys):
     assert main([]) == 1
     assert "Suggested usage" in capsys.readouterr().out
+
+
+def test_version(capsys):
+    assert main(["--version"]) == 0
+    assert capsys.readouterr().out == f"imgopt {__version__}\n"
 
 
 def test_help(capsys):

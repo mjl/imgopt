@@ -7,6 +7,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
+from imgopt import __version__
 from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
 from imgopt.install import install
@@ -51,6 +52,7 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
   -n, --dry-run         only report what would be saved
   -j, --jobs N          parallel jobs (default: CPU count)
       --install         install/upgrade all tools via MacPorts
+  -V, --version         show the version
   -h, --help            this help
 
 {b}Configuration{r}
@@ -125,6 +127,7 @@ def build_parser() -> Parser:
     p.add_argument("-c", "--config", type=Path, default=None)
     p.add_argument("--show-config", action="store_true", default=False)
     p.add_argument("--install", action="store_true", default=False)
+    p.add_argument("-V", "--version", action="store_true", default=False)
     p.add_argument("-h", "--help", action="store_true", default=False)
     p.add_argument("paths", nargs="*", default=[])
     return p
@@ -153,6 +156,9 @@ def _main(argv: list[str]) -> int:
     args = build_parser().parse_args(argv)
     if args.help:
         print(usage())
+        return 0
+    if args.version:
+        print(f"{ME} {__version__}")
         return 0
     if args.install:
         if not install():
