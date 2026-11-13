@@ -4,7 +4,7 @@ Nov 12, 2026 · @Mate
 
 ## Purpose and background
 
-`imgopt` is a command-line tool that replaces the ImageOptim Mac app. It optimizes PNG, JPEG, GIF and SVG in place with current tools from MacPorts, and can also convert images to AVIF, WebP or JPEG XL.
+`imgopt` is a command-line tool that replaces the ImageOptim Mac app. It optimizes PNG, JPEG, GIF and SVG in place with current tools from MacPorts, and can also convert images between formats (AVIF, WebP, JPEG XL, PNG, JPEG, GIF).
 
 Why ImageOptim was dropped:
 
@@ -17,7 +17,7 @@ Alternatives considered: patching the app's bundled tools (possible but fragile 
 
 ## Current state
 
-`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
+`imgopt` is a Python 3.13+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF), Pillow (conversions to PNG, JPEG, GIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
 
 Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Tests: `uv run pytest`.
 
@@ -30,6 +30,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | GIF | gifsicle 1.98 `-O3` | gifsicle `--lossy` | giflossy 1.88 |
 | SVG | svgo `--multipass` (via npm) | same | svgo 3.5, svgcleaner |
 | AVIF / WebP / JPEG XL | avifenc, cwebp / gif2webp, cjxl | same, at `-q` | not supported |
+| Conversion to PNG / JPEG / GIF | Pillow, then the format's optimizers; to GIF only with ≤ 256 colours (verified by decoding); animated GIF → APNG | to JPEG at `-q` (cjpegli or Pillow, opaque images only); to GIF quantized | not supported |
 
 **Options**
 
@@ -38,7 +39,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `-l`, `-q N` | Allow lossy compression; quality 0–100, default 80 |
 | `-m` | Slowest, strongest settings |
 | `-k` | Keep metadata. The default strips EXIF/XMP/comments but keeps colour profiles |
-| `-b LIST` | Also try avif, webp, jxl (or `all`) and keep the smallest file |
+| `-b LIST` | Also try avif, webp, jxl, png, jpg, gif (or `all`) and keep the smallest file; with `-m` also lossless AVIF/WebP from a JPEG's pixels |
 | `-x LIST` | Leave formats out of `-b` (same as `-b all,-jxl`) |
 | `--replace` | With `-b`: move the original to the Trash when another format wins |
 | `-a LIST` | Always write extra copies in these formats |
@@ -56,7 +57,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | --- | --- |
 | MacPorts, not Homebrew | The user's choice. Tools stay current through `port upgrade`. |
 | MozJPEG as a Python module, not a port | The MacPorts package is an old 3.3.1 and can't be installed alongside libjpeg-turbo, which libjxl needs. The `mozjpeg-lossless-optimization` wheel bundles its own mozjpeg. On 12 desktop JPEGs (52 MB) it saved 10.5% vs jpegtran's 9.2%, with identical pixels, but JPEG runs take about twice as long (5 s → 10 s). jpegtran still runs and wins on some files. |
-| Other Python modules not used | pyoxipng gives identical output but bundles an older oxipng (9.x vs 10.2) and holds the GIL, so PNGs would run one at a time. imagequant and Pillow (WebP, AVIF) wrap the same libraries as pngquant, cwebp and avifenc, so there is nothing to gain. scour (SVG) is unmaintained since 2020 and weaker than svgo. |
+| Other Python modules not used | pyoxipng gives identical output but bundles an older oxipng (9.x vs 10.2) and holds the GIL, so PNGs would run one at a time. imagequant and Pillow (WebP, AVIF) wrap the same libraries as pngquant, cwebp and avifenc, so there is nothing to gain. Pillow is used only where no command-line tool fits: decoding for conversions to PNG, JPEG and GIF (no MacPorts tool writes a PNG from a JPEG keeping its metadata), with the format's usual optimizers run afterwards. scour (SVG) is unmaintained since 2020 and weaker than svgo. |
 | Libraries for EXIF and Trash | python-exiv2 replaces hand-written JPEG segment code; pyexiv2 was rejected because its docs say it isn't thread-safe, piexif is unmaintained and `exif` can't add EXIF to a file without any. exiv2's XMP parser is initialised before the worker threads start, as its docs require; 8 threads × 50 files ran without errors. Send2Trash uses `NSFileManager.trashItemAtURL`, the same as Finder. |
 | jpegli is optional | It was moved out of libjxl in 0.12.0 (July 2026) into google/jpegli, and MacPorts has no package for it. Without `cjpegli`, lossy JPEG falls back to jpegoptim. |
 | Lossless by default | Matches ImageOptim. `-l` is needed for anything lossy, including lossy format conversion. |
@@ -79,10 +80,10 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `files.py` | Finding images, in-place writes, atomic no-clobber placement, Trash (Send2Trash) |
 | `pipeline.py` | `process_all` runs the files in a thread pool; `process` does one: optimize, convert, apply thresholds, write results |
 | `optimizers.py` | Per-format tool chains; `Best` keeps the smallest result |
-| `convert.py` | AVIF, WebP and JPEG XL encoding |
+| `convert.py` | Format conversion: AVIF, WebP, JPEG XL via their encoders; PNG, JPEG, GIF via Pillow plus the optimizers |
 | `exif.py` | Reads a JPEG's EXIF orientation and replaces its EXIF with just that tag, image data untouched (exiv2) |
 | `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
-| `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines and summary |
+| `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines, the status line (`Status`, fed by `step()` from the workers) and summary |
 | `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` |
 | `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
 | `install.py` | `--install` via MacPorts and npm |
@@ -92,6 +93,7 @@ Each file is processed in a thread; the tools run as subprocesses. A user's file
 ## Testing
 
 - `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_api.py`, `test_droplet.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
+- Conversions to PNG, JPEG and GIF run real Pillow against the stubs (set to no gain), checking pixel-exactness and transparency rules.
 - `tests/test_real_tools.py` (marker `real`): generates a PNG and a JPEG, runs the real tools and checks that every output decodes. It is skipped if the tools are missing.
 - Checked by hand on macOS 15 with the MacPorts tools: every tool accepts the flags it's given, Ctrl-C leaves no half-written files or temp folders, and the bash and Python versions produce identical files across 11 option sets.
 
@@ -115,5 +117,5 @@ Possible next steps, roughly by value:
 3. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
 4. **Finder Quick Action** for right-click → Optimize. Dragging onto an icon is done (`--make-droplet`); a Quick Action could reuse `droplet.command()` in an Automator workflow.
 5. **Optional jpegli build in `--install`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
-6. Smaller items: `--json` output for scripting; animated GIF → AVIF (skipped now); PNG `eXIf` orientation; a live status line for single very large files.
+6. Smaller items: `--json` output for scripting; animated GIF → AVIF (first frame only now); PNG `eXIf` orientation; elapsed time in the status line for single very large files.
 7. Run `--install` end to end on a Mac.

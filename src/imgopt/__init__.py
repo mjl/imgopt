@@ -1,6 +1,6 @@
 """imgopt — ImageOptim-style image optimizer built on current command-line tools."""
 
-__version__ = "0.6.0.20261113"
+__version__ = "0.7.0.20261113"
 
 from imgopt.api import Options, optimize, optimize_all  # noqa: E402
 from imgopt.report import Result  # noqa: E402

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 — 2026-11-13
 
 ### Added
 - `--best`/`--also` formats `png`, `jpg` (or `jpeg`) and `gif`; `-b all` now means all six. To PNG: lossless (animated GIF → APNG), optimized like any PNG, with pngquant under `-l`. To JPEG: only with `-l`, only for images without transparency. To GIF: lossless if the image has ≤ 256 colours and no partial transparency (verified by decoding), else with `-l`, quantized with dithering. A JPEG's EXIF rotation is applied to the pixels of these. A file's own format is never tried.
