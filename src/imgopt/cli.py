@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 from imgopt import __version__
 from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
@@ -133,7 +134,7 @@ def build_parser() -> Parser:
     return p
 
 
-def _given(args: argparse.Namespace) -> dict[str, object]:
+def _given(args: argparse.Namespace) -> dict[str, Any]:
     """The config-file options given on the command line, by config key."""
     given = {k.replace("_", "-"): v for k, v in vars(args).items()}
     return {k: v for k, v in given.items() if k in DEFAULTS}

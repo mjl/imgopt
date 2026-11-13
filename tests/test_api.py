@@ -1,6 +1,10 @@
+import inspect
+
 import pytest
 
 import imgopt
+from imgopt.api import Options
+from imgopt.config import DEFAULTS
 from imgopt.pipeline import process_all
 from imgopt.settings import Settings
 
@@ -44,7 +48,6 @@ def test_warnings_are_collected(stubs, images, caplog):
 
 @pytest.mark.parametrize(("options", "message"), [
     ({"quality": 101}, "quality must be 0-100"),
-    ({"qualty": 70}, "unknown option 'qualty'"),
     ({"lossy": "yes"}, "lossy: must be true or false"),
     ({"replace": True}, "--replace needs --best"),
     ({"preset": "web"}, "unknown preset 'web'"),
@@ -53,6 +56,11 @@ def test_bad_options(stubs, images, options, message):
     with pytest.raises(ValueError, match=message):
         imgopt.optimize(images / "a.png", **options)
     assert not stubs.calls()
+
+
+def test_unknown_option(stubs, images):
+    with pytest.raises(ValueError, match="unknown option 'qualty'"):
+        imgopt.optimize(images / "a.png", qualty=70)
 
 
 def test_bad_paths(stubs, images):
@@ -106,4 +114,11 @@ def test_leaving_the_loop_drops_pending_files(stubs, tmp_path):
 
 
 def test_public_names():
-    assert imgopt.__all__ == ["Result", "__version__", "optimize", "optimize_all"]
+    assert imgopt.__all__ == ["Options", "Result", "__version__", "optimize", "optimize_all"]
+
+
+def test_options_match_config():
+    """Every config option is an option of the API (jobs: of optimize_all)."""
+    keys = set(Options.__annotations__) | {"jobs"}
+    assert keys == {k.replace("-", "_") for k in DEFAULTS} | {"dry_run", "preset", "config"}
+    assert "jobs" in inspect.signature(imgopt.optimize_all).parameters

@@ -72,7 +72,7 @@ for r in imgopt.optimize_all(["img/", "logo.png"], preset="for-web", jobs=4):
     print(r.path, r.saved)
 ```
 
-Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`), plus `dry_run=`, `preset=` and `config=`. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
+Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`), plus `dry_run=`, `preset=` and `config=`. They are typed and documented in `imgopt.Options`, so IDEs complete and check them. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
 
 ## Configuration
 

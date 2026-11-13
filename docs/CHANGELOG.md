@@ -3,7 +3,7 @@
 ## 0.5.0 — 2026-11-13
 
 ### Added
-- Use as a library: `imgopt.optimize(path, **options)` and `imgopt.optimize_all(paths, **options)`, returning `Result`s (sizes, converted copy, extra copies, warnings). Options are the long option names; the config file is only read when `preset=` or `config=` is given. Typed (`py.typed`).
+- Use as a library: `imgopt.optimize(path, **options)` and `imgopt.optimize_all(paths, **options)`, returning `Result`s (sizes, converted copy, extra copies, warnings). Options are the long option names, typed and documented once in `imgopt.Options` (a `TypedDict`, so IDEs show and check them); the config file is only read when `preset=` or `config=` is given. Ships `py.typed`.
 - `-V`, `--version`.
 
 ### Changed

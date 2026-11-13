@@ -17,12 +17,14 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
 from imgopt.settings import Settings
 
-# The options a config file may set, with their built-in defaults
-DEFAULTS: dict[str, object] = {
+# The options a config file may set, with their built-in defaults. Option
+# values are typed Any: they are checked at runtime (validate).
+DEFAULTS: dict[str, Any] = {
     "lossy": False,
     "quality": 80,
     "max": False,
@@ -56,8 +58,8 @@ class ConfigError(ValueError):
 class Config:
     path: Path                    # the file, whether it exists or not
     found: bool = False
-    defaults: dict[str, object] = field(default_factory=dict)
-    presets: dict[str, dict[str, object]] = field(default_factory=dict)
+    defaults: dict[str, Any] = field(default_factory=dict)
+    presets: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 def default_path() -> Path:
@@ -103,7 +105,7 @@ def load(path: Path | None = None) -> Config:
     return cfg
 
 
-def validate(table: dict, where: str) -> dict[str, object]:
+def validate(table: dict, where: str) -> dict[str, Any]:
     """TABLE's option values, validated (errors name WHERE); keys may use
     - or _."""
     options = {}
@@ -141,7 +143,7 @@ class Resolved:
     """The option values in force, and where each came from."""
     cfg: Config
     preset: str | None
-    values: dict[str, object]
+    values: dict[str, Any]
     sources: dict[str, str]
     order: list[str]              # the sources, least specific first
 
@@ -192,7 +194,7 @@ def _toml(value: object) -> str:
     return str(value)
 
 
-def resolve(cfg: Config, preset: str | None, cli: dict[str, object]) -> Resolved:
+def resolve(cfg: Config, preset: str | None, cli: dict[str, Any]) -> Resolved:
     """Option values in force: built-in defaults, overridden by the config
     file, then by PRESET, then by the command line (CLI)."""
     layers = [("default", DEFAULTS), ("config", cfg.defaults)]

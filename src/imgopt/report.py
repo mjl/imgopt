@@ -41,18 +41,29 @@ def display(path: str) -> str:
 @dataclass
 class Result:
     """What happened to one file (in a dry run: what would have)."""
+
     path: str
-    before: int                     # size of the file
-    after: int                      # size of its smallest version: the file, or its conversion
+    """The file."""
+    before: int
+    """Its size before."""
+    after: int
+    """The size of its smallest version: the file, or the converted copy."""
     note: str = ""
-    kept: int = 0                   # size of an original left next to its converted copy
-    ok: bool = True                 # False if something couldn't be written
-    converted: str | None = None    # --best: the converted copy that won
-    copies: list[str] = field(default_factory=list)      # --also: the extra copies written
+    """What the command line shows after the name."""
+    kept: int = 0
+    """The size of an original left next to its converted copy."""
+    ok: bool = True
+    """False if something couldn't be written; see warnings."""
+    converted: str | None = None
+    """best: the converted copy that won, next to the original."""
+    copies: list[str] = field(default_factory=list)
+    """also: the extra copies written."""
     warnings: list[str] = field(default_factory=list)
+    """Warnings while processing it."""
 
     @property
     def saved(self) -> int:
+        """Bytes saved: before - after."""
         return self.before - self.after
 
 

@@ -13,8 +13,9 @@ Warnings go to the "imgopt" logger, and to each Result's warnings.
 
 import errno
 import os
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from pathlib import Path
+from typing import Any, TypedDict, Unpack
 
 from imgopt.config import Config, default_path, load, resolve, validate
 from imgopt.files import find_images
@@ -24,39 +25,95 @@ from imgopt.settings import Settings
 from imgopt.tools import warn_missing
 
 type PathLike = str | os.PathLike[str]
+type Formats = str | Sequence[str]   # "avif,webp" or ["avif", "webp"]
 
 
-def optimize(path: PathLike, *, preset: str | None = None, config: PathLike | None = None,
-             dry_run: bool = False, **options: object) -> Result:
+class Options(TypedDict, total=False):
+    """Keyword options of optimize() and optimize_all(): the command's long
+    option names with _ for -. Those not given come from the preset and
+    config file if given, else from the built-in defaults."""
+
+    lossy: bool
+    """Allow lossy compression (also for conversions)."""
+    quality: int
+    """Quality for lossy encodes, 0-100 (default 80)."""
+    max: bool
+    """Slowest, strongest settings."""
+    keep_meta: bool
+    """Keep EXIF, XMP and comments. By default they are stripped; colour
+    profiles and the rotation of JPEGs are kept."""
+    best: Formats
+    """Also try these formats ("avif", "webp", "jxl", "all", "-jxl" to leave
+    one out, "none"); the smallest is written next to the original if it
+    beats the optimized file."""
+    exclude: Formats
+    """Formats to leave out of best; alone, implies best="all"."""
+    also: Formats
+    """Always write copies in these formats next to the original."""
+    replace: bool
+    """With best: move the original to the Trash when another format wins."""
+    min_saving: float
+    """Leave a file untouched unless it shrinks by at least this many
+    percent."""
+    keep_dates: bool
+    """Keep modification dates; converted copies get the original's."""
+    dry_run: bool
+    """Only report what would be saved; change nothing."""
+    preset: str
+    """Use this preset from the config file."""
+    config: PathLike
+    """Config file to read (default: ~/.config/imgopt/config.toml). The
+    config file is only read if preset or config is given."""
+
+
+def optimize(path: PathLike, **options: Unpack[Options]) -> Result:
     """Optimize the image file PATH in place, as the imgopt command does.
 
-    OPTIONS are the command's long option names with _ for -, e.g.
-    lossy=True, quality=70, keep_meta=True, best="avif,webp", min_saving=5.
-    The config file is only read if PRESET or CONFIG (a config file) is
-    given; OPTIONS override both.
+    Args:
+        path: A PNG, JPEG, GIF or SVG file.
+        **options: See Options, e.g. lossy=True, quality=70,
+            best="avif,webp", min_saving=5, preset="web".
 
-    Raises ValueError for bad options, a config error or a file imgopt
-    doesn't handle (not PNG, JPEG, GIF or SVG, or a symlink), and OSError
-    if PATH doesn't exist or is a folder. A file that couldn't be written
-    is not an exception: its Result has ok=False and says why in warnings.
+    Returns:
+        A Result: sizes before and after, the converted copy and extra
+        copies written, warnings.
+
+    Raises:
+        ValueError: A bad option or config file, or a file imgopt doesn't
+            handle (not PNG, JPEG, GIF or SVG, or a symlink).
+        OSError: PATH doesn't exist or is a folder.
+
+    A file that couldn't be written is not an exception: its Result has
+    ok=False and says why in warnings.
     """
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, "a folder; use optimize_all()", name)
-    results = optimize_all([name], preset=preset, config=config, dry_run=dry_run, **options)
+    results = optimize_all([name], **options)
     if not results:
         raise ValueError(f"{name}: not a PNG, JPEG, GIF or SVG file, or a symlink")
     return results[0]
 
 
-def optimize_all(paths: Iterable[PathLike], *, preset: str | None = None, config: PathLike | None = None,
-                 dry_run: bool = False, **options: object) -> list[Result]:
-    """Optimize image files, and the images in folders (recursively,
-    skipping symlinks, .git, node_modules and .Trash), in parallel. Options
-    as for optimize(), plus jobs=N (default: CPU count). Returns a Result
-    per image, in the order found.
+def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
+                 **options: Unpack[Options]) -> list[Result]:
+    """Optimize image files, and the images in folders, in place and in
+    parallel, as the imgopt command does.
+
+    Args:
+        paths: Files and folders. Folders are searched recursively,
+            skipping symlinks, .git, node_modules and .Trash.
+        jobs: Parallel jobs (default: CPU count).
+        **options: See Options, as for optimize().
+
+    Returns:
+        A Result per image, in the order found.
+
+    Raises:
+        ValueError: A bad option or config file.
+        FileNotFoundError: A path doesn't exist.
     """
-    settings, jobs = _settings(preset, config, dry_run, options)
+    settings, jobs = _settings(dict(options, jobs=jobs))
     names = [os.fspath(p) for p in paths]
     for name in names:
         if not os.path.lexists(name):
@@ -67,9 +124,11 @@ def optimize_all(paths: Iterable[PathLike], *, preset: str | None = None, config
     return [done[name] or Result(name, 0, 0) for name in files]   # None: an empty file
 
 
-def _settings(preset: str | None, config: PathLike | None, dry_run: bool,
-              options: dict[str, object]) -> tuple[Settings, int]:
-    given = validate({k: list(v) if isinstance(v, tuple) else v for k, v in options.items()}, "imgopt")
+def _settings(options: dict[str, Any]) -> tuple[Settings, int]:
+    preset, config = options.pop("preset", None), options.pop("config", None)
+    dry_run = options.pop("dry_run", False)
+    given = validate({k: v if isinstance(v, str) or not isinstance(v, Sequence) else list(v)
+                      for k, v in options.items() if v is not None}, "imgopt")
     cfg = load(Path(config) if config else None) if preset or config else Config(default_path())
     resolved = resolve(cfg, preset, given)
     return resolved.settings(dry_run), resolved.jobs()

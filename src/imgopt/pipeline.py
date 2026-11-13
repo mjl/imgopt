@@ -5,7 +5,7 @@ import os
 import shutil
 import tempfile
 import threading
-from collections.abc import Iterator
+from collections.abc import Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +31,7 @@ def file_type(path: Path) -> str:
     return "jpg" if ext == "jpeg" else ext
 
 
-def process_all(names: list[str], s: Settings, jobs: int) -> Iterator[tuple[str, Result | None]]:
+def process_all(names: list[str], s: Settings, jobs: int) -> Generator[tuple[str, Result | None]]:
     """Process NAMES in JOBS threads, yielding (name, result) as each file
     finishes. If the caller stops early (Ctrl-C, or leaving the loop), files
     not started yet are dropped, and running jobs finish any write they
