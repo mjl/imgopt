@@ -6,14 +6,15 @@
     print(r.before, r.after, r.saved, r.converted)
 
     for r in imgopt.optimize_all(["img/", "logo.png"], best=["all"], jobs=4):
-        ...
+        ...   # each Result as soon as its file is done
 
 Warnings go to the "imgopt" logger, and to each Result's warnings.
 """
 
+import contextlib
 import errno
 import os
-from collections.abc import Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
 from typing import Any, Literal, TypedDict, Unpack
 
@@ -26,6 +27,7 @@ from imgopt.tools import warn_missing
 
 type PathLike = str | os.PathLike[str]
 type Format = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # settings.FORMATS
+type Progress = Callable[[str, str | None], None]
 
 _LISTS = ("best", "exclude", "also")
 
@@ -91,30 +93,42 @@ def optimize(path: PathLike, **options: Unpack[Options]) -> Result:
     name = os.fspath(path)
     if os.path.isdir(name):
         raise IsADirectoryError(errno.EISDIR, "a folder; use optimize_all()", name)
-    results = optimize_all([name], **options)
-    if not results:
+    result = next(optimize_all([name], **options), None)
+    if result is None:
         raise ValueError(f"{name}: not a PNG, JPEG, GIF or SVG file, or a symlink")
-    return results[0]
+    return result
 
 
 def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
-                 **options: Unpack[Options]) -> list[Result]:
+                 progress: Progress | None = None, **options: Unpack[Options]) -> Iterator[Result]:
     """Optimize image files, and the images in folders, in place and in
-    parallel, as the imgopt command does.
+    parallel, as the imgopt command does. Files are processed as the
+    returned iterator is consumed: use list() to get all results at once.
 
     Args:
         paths: Files and folders. Folders are searched recursively,
             skipping symlinks, .git, node_modules and .Trash.
         jobs: Parallel jobs (default: CPU count).
+        progress: Called with (path, step) as a file moves on, e.g.
+            "optimizing", "trying avif", and with (path, None) when it is
+            done. It is called from the worker threads, so it must be
+            thread-safe, and quick.
         **options: See Options, as for optimize().
 
     Returns:
-        A Result per image, in the order found.
+        An iterator yielding a Result per image as soon as it is done, in
+        the order they finish.
 
     Raises:
         ValueError: A bad option or config file.
         FileNotFoundError: A path doesn't exist.
+        Both are raised by the call itself, before any file is touched.
+
+    Stopping early (leaving the loop, or close()) drops the files not
+    started yet; files being processed finish any write they started and
+    are not yielded.
     """
+    # checked here, not in the generator, so errors come from the call
     settings, jobs = _settings(dict(options, jobs=jobs))
     names = [os.fspath(p) for p in paths]
     for name in names:
@@ -122,8 +136,15 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
             raise FileNotFoundError(errno.ENOENT, "no such file or directory", name)
     files, _ = find_images(names)
     warn_missing()
-    done = dict(process_all(files, settings, jobs))
-    return [done[name] or Result(name, 0, 0) for name in files]   # None: an empty file
+    return _results(files, settings, jobs, progress)
+
+
+def _results(files: list[str], settings: Settings, jobs: int, progress: Progress | None) -> Iterator[Result]:
+    # closing(): when the caller stops early, close process_all right away
+    # (cancelling the files not started), not whenever it is collected
+    with contextlib.closing(process_all(files, settings, jobs, progress)) as results:
+        for name, result in results:
+            yield result or Result(name, 0, 0)   # None: an empty file
 
 
 def _settings(options: dict[str, Any]) -> tuple[Settings, int]:

@@ -1,4 +1,5 @@
 import inspect
+import threading
 from typing import get_args
 
 import pytest
@@ -102,9 +103,49 @@ def test_config_only_with_preset(stubs, images, config_home):
 
 
 def test_optimize_all(stubs, images):
-    results = imgopt.optimize_all([images], jobs=2)
-    assert [r.path for r in results] == [str(images / n) for n in ("a.png", "b.jpg", "c.gif", "d.svg")]
+    results = list(imgopt.optimize_all([images], jobs=2))
+    assert sorted(r.path for r in results) == [str(images / n) for n in ("a.png", "b.jpg", "c.gif", "d.svg")]
     assert all(r.saved > 0 for r in results)
+
+
+def test_optimize_all_progress(stubs, images):
+    (images / "empty.png").write_bytes(b"")
+    steps = []
+    lock = threading.Lock()
+
+    def progress(path, step):
+        with lock:
+            steps.append((path, step))
+
+    results = imgopt.optimize_all([images], jobs=2, progress=progress, best=["webp"])
+    assert not stubs.calls()                                  # nothing done until iterated
+    by_path = {r.path: r for r in results}
+    names = [str(images / n) for n in ("a.png", "b.jpg", "c.gif", "d.svg", "empty.png")]
+    assert sorted(by_path) == sorted(names)
+    assert by_path[str(images / "empty.png")].before == 0
+    assert by_path[str(images / "a.png")].saved > 0
+    for name in names:
+        mine = [step for path, step in steps if path == name]
+        assert mine[-1] is None                               # done, last
+    assert (str(images / "a.png"), "optimizing") in steps
+    assert (str(images / "a.png"), "trying webp") in steps
+
+
+def test_optimize_all_checks_before_iterating(stubs, images):
+    with pytest.raises(ValueError, match="quality must be 0-100"):
+        imgopt.optimize_all([images], quality=101)
+    with pytest.raises(FileNotFoundError):
+        imgopt.optimize_all([images / "nope.png"])
+    assert not stubs.calls()
+
+
+def test_optimize_all_stops_early(stubs, tmp_path):
+    for i in range(20):
+        (tmp_path / f"{i}.png").write_bytes(b"p" * 1000)
+    results = imgopt.optimize_all([tmp_path], jobs=1)
+    next(results)
+    results.close()
+    assert oxipng_calls(stubs) <= 2
 
 
 def test_leaving_the_loop_drops_pending_files(stubs, tmp_path):

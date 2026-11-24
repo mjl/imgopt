@@ -84,7 +84,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `exif.py` | Reads a JPEG's EXIF orientation and replaces its EXIF with just that tag, image data untouched (exiv2) |
 | `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
 | `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines, the status line (`Status`, fed by `step()` from the workers) and summary |
-| `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` |
+| `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` (an iterator of results as files finish, with progress; meant for a GUI) |
 | `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
 | `install.py` | `--install` via MacPorts and npm |
 

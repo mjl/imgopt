@@ -81,10 +81,18 @@ r = imgopt.optimize("photo.jpg", lossy=True, quality=70, best=["avif", "webp"])
 print(r.before, r.after, r.saved, r.converted, r.warnings)
 
 for r in imgopt.optimize_all(["img/", "logo.png"], preset="for-web", jobs=4):
-    print(r.path, r.saved)
+    print(r.path, r.saved)           # each result as soon as its file is done
+
+# what each file is up to
+def progress(path, step):            # step: "optimizing", "trying avif", ... None when done
+    print(path, step or "done")
+
+results = list(imgopt.optimize_all(["img/"], best=["all"], progress=progress))
 ```
 
 Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`); `best`, `exclude` and `also` take collections of format names (`best=["all"]`, `exclude={"jxl"}`). Plus `dry_run=`, `preset=` and `config=`. They are typed and documented in `imgopt.Options`, so IDEs complete and check them. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
+
+`optimize_all()` returns an iterator that yields each result as soon as its file is done, in the order the files finish, so results can be shown while the rest are still running. Files are processed only as it is consumed: use `list()` to get them all at once. It checks the options and paths when called, before any file is touched. Its `progress` callback runs in the worker threads, so it must be thread-safe and quick. Leaving the loop early (or calling `close()`) drops the files not started yet; files already being processed finish any write they started.
 
 ## Configuration
 

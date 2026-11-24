@@ -2,7 +2,11 @@
 
 ## Unreleased
 
+### Added
+- API: `optimize_all(..., progress=...)`: called as each file moves on, with `(path, step)` ("optimizing", "trying avif", …; `None` when done). A step towards a GUI app.
+
 ### Changed
+- API: `optimize_all()` returns an iterator instead of a list. It yields each `Result` as soon as its file is done, in the order the files finish (no longer the order found). Files are processed only as it is consumed; use `list(optimize_all(...))` for the old behaviour. Options and paths are still checked by the call itself. Leaving the loop early drops the files not started yet.
 - API: `best`, `exclude` and `also` take collections of format names (`best=["avif", "webp"]`), typed `Collection[Literal[...]]`; strings like `"avif,webp"` now raise `ValueError`.
 - Files are replaced by writing a temporary file next to them (`NAME.imgopt-tmp`) and renaming it, instead of overwriting their contents. Permissions are kept, but the file gets a new inode: other hard links keep the old contents, and extended attributes (Finder tags) are not carried over.
 - SIGTERM and SIGHUP stop the run cleanly like Ctrl-C (exit status 130).
