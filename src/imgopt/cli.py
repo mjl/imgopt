@@ -12,6 +12,7 @@ from typing import Any
 from imgopt import __version__, droplet
 from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
+from imgopt.gui import launcher
 from imgopt.install import install
 from imgopt.options import UsageError, int_range, percent
 from imgopt.pipeline import process_all
@@ -64,6 +65,8 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
       --make-droplet APP
                         create a macOS app that optimizes images and folders
                         dropped on it, with -p and -c as given here
+      --make-app APP    create a macOS app with a window to drop images and
+                        folders on, showing each file's result
 
 The config file (TOML) sets defaults for the options above by their long
 names, e.g. quality = 70; presets in [preset.NAME] tables override them, and
@@ -135,6 +138,7 @@ def build_parser() -> Parser:
     p.add_argument("-c", "--config", type=Path, default=None)
     p.add_argument("--show-config", action="store_true", default=False)
     p.add_argument("--make-droplet", type=Path, default=None, metavar="APP")
+    p.add_argument("--make-app", type=Path, default=None, metavar="APP")
     p.add_argument("--install", action="store_true", default=False)
     p.add_argument("-V", "--version", action="store_true", default=False)
     p.add_argument("-h", "--help", action="store_true", default=False)
@@ -178,6 +182,8 @@ def _main(argv: list[str]) -> int:
         return 0
     if args.make_droplet:
         return _make_droplet(args)
+    if args.make_app:
+        return _make_app(args)
     if args.install:
         if not install():
             return 1
@@ -215,6 +221,20 @@ def _make_droplet(args: argparse.Namespace) -> int:
         warn(str(e))
         return 1
     print(f"created {app}: drop images or folders on it (log: {tilde(droplet.LOG)})")
+    return 0
+
+
+def _make_app(args: argparse.Namespace) -> int:
+    if (_given(args) or args.dry_run or args.paths or args.install or args.show_config or args.preset
+            or args.config or args.make_droplet):
+        warn("--make-app takes no other options; presets are chosen in its window")
+        return 2
+    try:
+        app = launcher.make(args.make_app)
+    except OSError as e:
+        warn(str(e))
+        return 1
+    print(f"created {app}: open it, then drop images or folders on its window (log: {tilde(launcher.LOG)})")
     return 0
 
 

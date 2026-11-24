@@ -1,0 +1,149 @@
+import time
+
+import pytest
+
+from imgopt.gui.runner import (
+    Row,
+    Runner,
+    State,
+    preset_values,
+    presets,
+    run_options,
+    size_text,
+)
+from imgopt.report import Result
+
+
+@pytest.fixture
+def runner():
+    return Runner()
+
+
+def done(runner: Runner) -> list[Row]:
+    assert runner.wait(30)
+    return runner.rows
+
+
+def test_folder(stubs, images, runner):
+    runner.submit([str(images)], {"jobs": 2})
+    rows = done(runner)
+    assert sorted(r.path for r in rows) == [str(images / n) for n in ("a.png", "b.jpg", "c.gif", "d.svg")]
+    by_name = {r.path.rsplit("/", 1)[1]: r for r in rows}
+    assert all(r.state is State.DONE for r in rows)
+    assert (by_name["a.png"].before, by_name["a.png"].after) == (1000, 900)
+    assert by_name["a.png"].saved == pytest.approx(10)
+    assert by_name["a.png"].status == "Optimized"
+    changed, messages = runner.poll()
+    assert changed == [0, 1, 2, 3]
+    assert messages == []
+    assert runner.poll() == ([], [])
+    assert runner.summary().startswith("4 files: ")
+    assert not runner.running
+
+
+def test_progress(stubs, images, runner):
+    seen = []
+    runner._progress = lambda path, step: seen.append(step) or Runner._progress(runner, path, step)
+    runner.submit([str(images / "a.png")], {"best": ["webp"]})
+    done(runner)
+    assert "optimizing" in seen and "trying webp" in seen
+
+
+def test_again_resets_rows(stubs, images, runner):
+    runner.submit([str(images)], {})
+    done(runner)
+    runner.submit([str(images / "a.png")], {"dry_run": True})
+    rows = done(runner)
+    assert len(rows) == 4
+    a = next(r for r in rows if r.path.endswith("a.png"))
+    assert a.dry_run and a.status == "Optimized (dry run)"
+    assert a.before == 900                              # optimized by the first run
+
+
+def test_bad_options(stubs, images, runner):
+    runner.submit([str(images)], {"quality": 101})
+    rows = done(runner)
+    assert {r.state for r in rows} == {State.STOPPED}
+    assert runner.poll()[1] == ["imgopt: quality must be 0-100"]
+    assert not stubs.calls()
+
+
+def test_messages(stubs, images, runner):
+    stubs.remove("svgo")
+    runner.submit([str(images / "missing.png"), str(images)], {})
+    done(runner)
+    messages = runner.poll()[1]
+    assert any("missing.png: no such file or directory" in m for m in messages)
+    assert any("svgo not found" in m for m in messages)
+
+
+def test_stop(stubs, tmp_path, runner):
+    for i in range(20):
+        (tmp_path / f"{i:02}.png").write_bytes(b"p" * 1000)
+    runner.submit([str(tmp_path)], {"jobs": 1})
+    runner.submit([str(tmp_path / "00.png")], {"jobs": 1})   # queued, dropped by stop
+    deadline = time.monotonic() + 30
+    while not any(r.state is State.DONE for r in runner.rows) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    runner.stop()
+    rows = done(runner)
+    states = [r.state for r in rows]
+    assert State.STOPPED in states
+    assert states.count(State.DONE) <= 3
+    assert len(stubs.calls("oxipng")) <= 3
+    runner.submit([str(tmp_path / "19.png")], {})        # runs again after a stop
+    done(runner)
+    assert rows[19].state is State.DONE
+
+
+def test_clear(stubs, images, runner):
+    runner.submit([str(images)], {})
+    done(runner)
+    runner.clear()
+    assert runner.rows == [] and runner.summary() == ""
+
+
+@pytest.mark.parametrize(("result", "dry_run", "status"), [
+    (Result("a.png", 100, 50, converted="a.webp", kept=90), False, "→ a.webp, original kept"),
+    (Result("a.png", 100, 50, converted="a.webp"), False, "→ a.webp, original to Trash"),
+    (Result("a.png", 100, 100, ok=False), False, "Failed"),
+    (Result("a.png", 100, 100), True, "No gain (dry run)"),
+])
+def test_status(result, dry_run, status):
+    assert Row("a.png", 100, State.DONE, result=result, dry_run=dry_run).status == status
+
+
+def test_status_running():
+    assert Row("a.png", 100, State.RUNNING, step="trying avif").status == "Trying avif"
+    assert Row("a.png", 100).status == "Waiting"
+
+
+@pytest.mark.parametrize(("n", "text"), [
+    (0, "0 bytes"), (999, "999 bytes"), (1000, "1.0 KB"), (91_300, "91.3 KB"), (123_456, "123 KB"),
+    (4_200_000, "4.2 MB"), (5 * 10**15, "5000 TB"),
+])
+def test_size_text(n, text):
+    assert size_text(n) == text
+
+
+def test_presets(config_home):
+    (config_home / "imgopt" / "config.toml").write_text(
+        'quality = 70\n[preset.web]\nlossy = true\nbest = "all"\nexclude = "jxl"\nreplace = true\n')
+    assert presets() == ["web"]
+    assert preset_values(None) == {"lossy": False, "quality": 70, "max": False, "keep_meta": False,
+                                   "best": [], "replace": False}
+    web = preset_values("web")
+    assert web["lossy"] and web["replace"] and "jxl" not in web["best"] and "avif" in web["best"]
+    with pytest.raises(ValueError, match="unknown preset"):
+        preset_values("nope")
+
+
+def test_run_options(config_home):
+    controls = {"lossy": True, "best": [], "replace": True}
+    assert run_options(None, controls, False) == {"lossy": True, "best": [], "replace": False,
+                                                  "exclude": [], "dry_run": False}
+    (config_home / "imgopt" / "config.toml").write_text("[preset.web]\nlossy = true\n")
+    options = run_options("web", {"best": ["jxl"]}, True)
+    assert options["preset"] == "web" and options["dry_run"]
+    assert options["config"] == config_home / "imgopt" / "config.toml"
+    assert options["exclude"] == []                    # the controls' best is final

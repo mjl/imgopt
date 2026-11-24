@@ -17,7 +17,7 @@ Alternatives considered: patching the app's bundled tools (possible but fragile 
 
 ## Current state
 
-`imgopt` is a Python 3.11+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF), Pillow (conversions to PNG, JPEG, GIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
+`imgopt` is a Python 3.11+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF), Pillow (conversions to PNG, JPEG, GIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash, and the app window). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
 
 Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Tests: `uv run pytest`.
 
@@ -68,6 +68,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Config file in TOML at `$XDG_CONFIG_HOME/imgopt/` | TOML is read by the standard library (`tomllib`), allows comments, and presets map onto `[preset.NAME]` tables. `~/.config` rather than `~/Library/Application Support`, as usual for command-line tools. Keys are the long option names; values go through the same parsers as the command line. Options the config can set default to `argparse.SUPPRESS`, so only those actually given override it. `dry-run` is left out on purpose. |
 | Library API is a thin layer | `optimize()`/`optimize_all()` run the same `pipeline.process_all` as the command line, with options validated like the config file. Library calls don't read the config file unless asked, so results don't depend on whose machine runs them. Warnings go to the `imgopt` logger (the CLI adds a stderr handler) and, through a context variable set in each worker, into that file's `Result`. |
 | Droplet as AppleScript compiled by `osacompile` | Needs nothing beyond macOS, can be generated per preset, and stays ad-hoc signed because the bundle isn't changed afterwards. It runs `sys.executable -m imgopt` of the installation that made it, so it doesn't depend on the PATH apps get. The shell command is in Python (`droplet.command`) and tested by running it, without AppleScript. |
+| App window in PyObjC, launched by a script bundle | PyObjC is already a dependency (send2trash), reaches all of AppKit, and lets the window call `optimize_all` in-process with a progress callback: no second language and no machine-readable CLI output to parse. SwiftUI isn't reachable from Python; a Swift app running the CLI would still need the uv and MacPorts installs. The bundle's executable `exec`s this installation's Python, so the app isn't self-contained; bundling Python, the tools and their libraries (py2app plus relinking, signing) is only worth it for distribution. Since the process is python, `gui/window.py` sets the menu name and icon itself and turns off AppKit's opening of command-line arguments. |
 | Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
 
 ## How it works
@@ -86,18 +87,24 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines, the status line (`Status`, fed by `step()` from the workers) and summary |
 | `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` (an iterator of results as files finish, with progress; meant for a GUI) |
 | `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
+| `gui/window.py` | The app window (PyObjC/AppKit): controls, table, drops, menus, alerts; `python -m imgopt.gui` |
+| `gui/runner.py` | The window's work without AppKit: a background thread runs each drop through `optimize_all`; rows, totals, presets for the controls |
+| `gui/launcher.py` | `--make-app`: an `.app` bundle whose executable is a shell script running `python -m imgopt.gui` |
+| `gui/icon.py` | The app icon, drawn with AppKit (Dock, alerts, `.icns`) |
 | `install.py` | `--install` via MacPorts and npm |
 
 Each file is processed in a thread; the tools run as subprocesses. A user's file is only replaced if the result is smaller and passes the `-s` threshold: the result is written under a temporary name (`NAME.imgopt-tmp`) and renamed over it. Converted files claim their name atomically (`O_EXCL`), then are written the same way. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130. SIGTERM and SIGHUP are handled the same way, except that tools already running finish first.
 
 ## Testing
 
-- `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_api.py`, `test_droplet.py`, `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
+- `tests/test_pipeline.py`, `test_cli.py`, `test_config.py`, `test_api.py`, `test_runner.py`, `test_droplet.py` (also `--make-app`), `test_exif.py`: run against stand-in tools (`tests/stub_tool.py`) that log their arguments and shrink files by a set ratio. An autouse fixture points `XDG_CONFIG_HOME` at an empty temp folder, so the real config file is never read.
 - Conversions to PNG, JPEG and GIF run real Pillow against the stubs (set to no gain), checking pixel-exactness and transparency rules.
 - `tests/test_real_tools.py` (marker `real`): generates a PNG and a JPEG, runs the real tools and checks that every output decodes. It is skipped if the tools are missing.
 - Checked by hand on macOS 15 with the MacPorts tools: every tool accepts the flags it's given, Ctrl-C leaves no half-written files or temp folders, and the bash and Python versions produce identical files across 11 option sets.
 
-Still unchecked: `--install` end to end. Send2Trash was checked separately with a test file in the real Trash; the test suite replaces it with a fake.
+- The window (`gui/window.py`) has no automated tests; `gui/runner.py` holds its logic and is tested. Checked by hand on macOS 13: window, menus, app name and icon, processing and totals, sorting, alerts, and opening a folder through the app made by `--make-app` (as a Dock drop does).
+
+Still unchecked: `--install` end to end; dragging onto the window and the Dock icon by hand; Stop and Quit while files are running (the runner's stop is tested). Send2Trash was checked separately with a test file in the real Trash; the test suite replaces it with a fake.
 
 ## Known limitations and next steps
 

@@ -1,12 +1,15 @@
 import os
+import plistlib
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 
 from imgopt import droplet
 from imgopt.cli import main
+from imgopt.gui import launcher
 
 macos = pytest.mark.skipif(not os.path.exists("/usr/bin/osacompile"), reason="needs macOS")
 
@@ -58,3 +61,49 @@ def test_make_errors(tmp_path, capsys, argv):
     assert main(["--make-droplet", str(tmp_path / "Web"), *argv]) == 2
     assert capsys.readouterr().err.startswith("imgopt: ")
     assert not (tmp_path / "Web.app").exists()
+
+
+def test_make_app(tmp_path, capsys):
+    assert main(["--make-app", str(tmp_path / "Optimizer")]) == 0
+    app = tmp_path / "Optimizer.app"
+    assert "created" in capsys.readouterr().out
+    with open(app / "Contents/Info.plist", "rb") as f:
+        info = plistlib.load(f)
+    assert info["CFBundleName"] == "Optimizer" and info["CFBundleExecutable"] == "imgopt"
+    assert "public.folder" in info["CFBundleDocumentTypes"][0]["LSItemContentTypes"]
+    exe = app / "Contents/MacOS/imgopt"
+    assert os.access(exe, os.X_OK)
+    assert f"exec {shlex.quote(sys.executable)} -m imgopt.gui" in exe.read_text()
+    assert (app / "Contents/Resources/imgopt.icns").read_bytes()[:4] == b"icns"
+    assert main(["--make-app", str(app)]) == 1
+    assert "exists, not overwriting" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize("argv", [["-l"], ["x.png"], ["-p", "web"], ["-n"]])
+def test_make_app_errors(tmp_path, capsys, argv):
+    assert main(["--make-app", str(tmp_path / "Optimizer"), *argv]) == 2
+    assert "--make-app takes no other options" in capsys.readouterr().err
+    assert not (tmp_path / "Optimizer.app").exists()
+
+
+@pytest.mark.parametrize(("xdg", "at_start", "expected"), [
+    ("/x/my config", None, "/x/my config"),
+    ("/x/my config", "/set/at start", "/set/at start"),
+    ("", None, None),
+    ("relative", None, None),
+])
+def test_launcher_script(tmp_path, monkeypatch, xdg, at_start, expected):
+    """The app's executable starts this Python with -m imgopt.gui, with the
+    XDG_CONFIG_HOME in force when it was made (Finder doesn't pass it),
+    unless one is set when it starts."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", xdg)
+    probe = "-c 'import imgopt.gui, os, sys; print(sys.argv[1:], os.environ.get(\"XDG_CONFIG_HOME\"))'"
+    script = launcher.script(tmp_path / "app.log").replace("-m imgopt.gui", probe)
+    exe = tmp_path / "run"
+    exe.write_text(script)
+    exe.chmod(0o755)
+    monkeypatch.delenv("XDG_CONFIG_HOME")
+    if at_start:
+        monkeypatch.setenv("XDG_CONFIG_HOME", at_start)
+    subprocess.run([str(exe), "a b.png"], check=True)
+    assert (tmp_path / "app.log").read_text() == f"['a b.png'] {expected}\n"

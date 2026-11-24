@@ -61,6 +61,18 @@ Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smalle
 
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C, SIGTERM or SIGHUP.
 
+## App
+
+```sh
+imgopt --make-app ~/Applications/imgopt
+```
+
+This creates an app with a window to drop images and folders on (or on its Dock icon, or File → Open). A table shows each file's size before and after, the saving and the result (optimized, converted to another format, no gain, failed) as it finishes; click a column header to sort, double-click a row to show the file in Finder. The footer shows the totals.
+
+The controls above the table set the options for the next drop: preset, lossy and quality, max effort, keep metadata, the formats to try, replacing originals, and dry run. Choosing a preset sets the controls to its values; options without a control (min-saving, also, keep-dates) come from the preset and the config file. Drops are processed one after another; Stop drops the waiting files, and files being processed finish. Warnings that aren't about one file, such as missing tools, are shown once in an alert.
+
+Like the droplet, the app runs the imgopt installation it was made with, so make it from the installed `imgopt`. It reads the same config file as the command line; since apps started from Finder don't get the shell's environment, an `XDG_CONFIG_HOME` set when the app is made is written into it as the fallback (make the app again if that changes); one set when the app starts takes precedence. The preset list is read when the window opens. Its log is `~/Library/Logs/imgopt-app.log`. Without making an app: `python -m imgopt.gui [FILE|DIR ...]`, or `imgopt-gui`.
+
 ## Droplet
 
 ```sh

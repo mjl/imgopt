@@ -14,7 +14,7 @@ Warnings go to the "imgopt" logger, and to each Result's warnings.
 import contextlib
 import errno
 import os
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Generator, Iterable
 from pathlib import Path
 from typing import Any, Literal, TypeAlias, TypedDict, Unpack
 
@@ -101,7 +101,7 @@ def optimize(path: PathLike, **options: Unpack[Options]) -> Result:
 
 
 def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
-                 progress: Progress | None = None, **options: Unpack[Options]) -> Iterator[Result]:
+                 progress: Progress | None = None, **options: Unpack[Options]) -> Generator[Result, None, None]:
     """Optimize image files, and the images in folders, in place and in
     parallel, as the imgopt command does. Files are processed as the
     returned iterator is consumed: use list() to get all results at once.
@@ -117,7 +117,7 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
         **options: See Options, as for optimize().
 
     Returns:
-        An iterator yielding a Result per image as soon as it is done, in
+        A generator yielding a Result per image as soon as it is done, in
         the order they finish.
 
     Raises:
@@ -140,7 +140,7 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
     return _results(files, settings, jobs, progress)
 
 
-def _results(files: list[str], settings: Settings, jobs: int, progress: Progress | None) -> Iterator[Result]:
+def _results(files: list[str], settings: Settings, jobs: int, progress: Progress | None) -> Generator[Result, None, None]:
     # closing(): when the caller stops early, close process_all right away
     # (cancelling the files not started), not whenever it is collected
     with contextlib.closing(process_all(files, settings, jobs, progress)) as results:

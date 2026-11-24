@@ -18,6 +18,9 @@ dev = ["pytest>=8"]
 [project.scripts]
 imgopt = "imgopt.cli:main"
 
+[project.gui-scripts]
+imgopt-gui = "imgopt.gui.window:main"
+
 [build-system]
 requires = ["hatchling>=1.25"]
 build-backend = "hatchling.build"
