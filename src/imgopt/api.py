@@ -16,7 +16,7 @@ import errno
 import os
 from collections.abc import Callable, Collection, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Literal, TypedDict, Unpack
+from typing import Any, Literal, TypeAlias, TypedDict, Unpack
 
 from imgopt.config import Config, default_path, load, resolve, validate
 from imgopt.files import find_images
@@ -25,9 +25,10 @@ from imgopt.report import Result
 from imgopt.settings import Settings
 from imgopt.tools import warn_missing
 
-type PathLike = str | os.PathLike[str]
-type Format = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # settings.FORMATS
-type Progress = Callable[[str, str | None], None]
+# TypeAlias, not the type statement: that needs Python 3.12
+PathLike: TypeAlias = str | os.PathLike[str]
+Format: TypeAlias = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # settings.FORMATS
+Progress: TypeAlias = Callable[[str, str | None], None]
 
 _LISTS = ("best", "exclude", "also")
 

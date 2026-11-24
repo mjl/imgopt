@@ -9,7 +9,7 @@ ImageOptim-style image optimizer for macOS, built on current command-line tools 
 
 ## Install
 
-Requires macOS 14+, Python 3.13+ and [uv](https://docs.astral.sh/uv/).
+Requires macOS 14+, Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install .           # puts `imgopt` on your PATH

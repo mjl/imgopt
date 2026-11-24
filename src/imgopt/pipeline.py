@@ -35,7 +35,7 @@ Progress = Callable[[str, str | None], None]
 
 
 def process_all(names: list[str], s: Settings, jobs: int,
-                progress: Progress | None = None) -> Generator[tuple[str, Result | None]]:
+                progress: Progress | None = None) -> Generator[tuple[str, Result | None], None, None]:
     """Process NAMES in JOBS threads, yielding (name, result) as each file
     finishes. PROGRESS, if given, is called from the threads with (name,
     step) as a file moves on, and (name, None) when it is done. If the caller

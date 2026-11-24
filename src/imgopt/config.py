@@ -159,7 +159,7 @@ class Resolved:
         return s
 
     def jobs(self) -> int:
-        return self.values["jobs"] or os.process_cpu_count() or 4
+        return self.values["jobs"] or os.cpu_count() or 4
 
     def show(self) -> str:
         """The settings in force as config-file TOML, each commented with

@@ -3,7 +3,7 @@ name = "imgopt"
 dynamic = ["version"]
 description = "ImageOptim-style image optimizer built on current command-line tools (MacPorts)"
 readme = "docs/README.md"
-requires-python = ">=3.13"
+requires-python = ">=3.11"
 dependencies = [
     "exiv2>=0.17",
     "mozjpeg-lossless-optimization>=1.3",

@@ -163,7 +163,7 @@ def test_public_names():
 
 
 def test_format_names():
-    assert get_args(Format.__value__) == FORMATS
+    assert get_args(Format) == FORMATS
 
 
 def test_options_match_config():
