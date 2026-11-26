@@ -1,6 +1,6 @@
 # imgopt
 
-ImageOptim-style image optimizer for macOS, built on current command-line tools from MacPorts. Optimizes PNG, JPEG, GIF and SVG in place, lossless by default, and can convert to AVIF, WebP or JPEG XL.
+ImageOptim-style image optimizer for macOS, built on current command-line tools from MacPorts or Homebrew. Optimizes PNG, JPEG, GIF and SVG in place, lossless by default, and can convert to AVIF, WebP or JPEG XL.
 
 - A file is only replaced if the result is smaller; converted files never overwrite existing ones.
 - Files are replaced atomically (written under a temporary name, then renamed), so an original is never left half-written. Permissions are kept; other hard links to the file keep the old contents, and extended attributes are not carried over. Read-only files are left alone.
@@ -13,7 +13,8 @@ Requires macOS 14+, Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
 uv tool install .           # puts `imgopt` on your PATH
-imgopt --install            # installs the image tools via MacPorts (asks for sudo)
+imgopt --install-tools      # installs the image tools via MacPorts (asks for sudo) or Homebrew
+imgopt --check-tools        # shows which are installed, versions and paths
 ```
 
 | Format | Lossless (default) | Lossy (`-l`) |
@@ -21,7 +22,7 @@ imgopt --install            # installs the image tools via MacPorts (asks for su
 | PNG | oxipng | pngquant, then oxipng |
 | JPEG | jpegtran (libjpeg-turbo) and mozjpeg (bundled Python module), smaller wins | cjpegli if present, else jpegoptim; then as lossless |
 | GIF | gifsicle | gifsicle `--lossy` |
-| SVG | svgo (via npm) | same |
+| SVG | svgo (npm with MacPorts, formula with Homebrew) | same |
 | AVIF / WebP / JPEG XL | avifenc, cwebp / gif2webp, cjxl | same, at `-q` |
 
 Missing tools are reported and their formats skipped. mozjpeg comes with the Python package, so JPEGs are optimized even without MacPorts.
@@ -49,7 +50,8 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `-s PCT` | Leave a file untouched unless it shrinks by at least PCT % |
 | `-n` | Dry run: only report savings |
 | `-j N` | Parallel jobs, default = CPU count |
-| `--install` | Install or upgrade the tools via MacPorts, svgo via npm |
+| `--install-tools` | Install or upgrade the tools via MacPorts (svgo via npm) or else Homebrew; without either, list the missing tools and where to get them |
+| `--check-tools` | Show each tool's status, version and path; exit status 1 if one is missing (optional `cjpegli` aside) |
 | `-p NAME` | Use a preset from the config file |
 | `-c FILE` | Read this config file instead of the default |
 | `-V` | Show the version |

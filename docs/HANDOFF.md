@@ -46,7 +46,8 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `-s PCT` | Leave a file untouched unless it shrinks by at least PCT % |
 | `-n` | Dry run: only report savings |
 | `-j N` | Parallel jobs, default = CPU count |
-| `--install` | Install or upgrade all tools via MacPorts, svgo via npm, then check them |
+| `--install-tools` | Install or upgrade all tools via MacPorts (svgo via npm), else Homebrew, then check them; without either, list the missing ones |
+| `--check-tools` | Show each tool's status, version and path |
 | `-p NAME`, `-c FILE`, `--show-config` | Preset from the config file, another config file, show the settings in force |
 | `-h` | Help with examples. Running it with no arguments shows a suggested workflow |
 
@@ -83,7 +84,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `optimizers.py` | Per-format tool chains; `Best` keeps the smallest result |
 | `convert.py` | Format conversion: AVIF, WebP, JPEG XL via their encoders; PNG, JPEG, GIF via Pillow plus the optimizers |
 | `exif.py` | Reads a JPEG's EXIF orientation and replaces its EXIF with just that tag, image data untouched (exiv2) |
-| `tools.py` | Finds tools (MacPorts dirs first) and runs them quietly |
+| `tools.py` | Finds tools (MacPorts, then Homebrew dirs first) and runs them quietly |
 | `report.py` | Warnings (the `imgopt` logger, also collected per file), `Result`, progress lines, the status line (`Status`, fed by `step()` from the workers) and summary |
 | `api.py` | Library use: `imgopt.optimize()` and `optimize_all()` (an iterator of results as files finish, with progress; meant for a GUI) |
 | `droplet.py` | `--make-droplet`: the AppleScript droplet, compiled with `osacompile` |
@@ -91,7 +92,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `gui/runner.py` | The window's work without AppKit: a background thread runs each drop through `optimize_all`; rows, totals, presets for the controls |
 | `gui/launcher.py` | `--make-app`: an `.app` bundle whose executable is a shell script running `python -m imgopt.gui` |
 | `gui/icon.py` | The app icon, drawn with AppKit (Dock, alerts, `.icns`) |
-| `install.py` | `--install` via MacPorts and npm |
+| `install.py` | `--install-tools`: detects MacPorts / Homebrew / neither, installs or lists the tools; `--check-tools` |
 
 Each file is processed in a thread; the tools run as subprocesses. A user's file is only replaced if the result is smaller and passes the `-s` threshold: the result is written under a temporary name (`NAME.imgopt-tmp`) and renamed over it. Converted files claim their name atomically (`O_EXCL`), then are written the same way. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130. SIGTERM and SIGHUP are handled the same way, except that tools already running finish first.
 
@@ -104,7 +105,7 @@ Each file is processed in a thread; the tools run as subprocesses. A user's file
 
 - The window (`gui/window.py`) has no automated tests; `gui/runner.py` holds its logic and is tested. Checked by hand on macOS 13: window, menus, app name and icon, processing and totals, sorting, alerts, and opening a folder through the app made by `--make-app` (as a Dock drop does).
 
-Still unchecked: `--install` end to end; dragging onto the window and the Dock icon by hand; Stop and Quit while files are running (the runner's stop is tested). Send2Trash was checked separately with a test file in the real Trash; the test suite replaces it with a fake.
+Still unchecked: `--install-tools` end to end; dragging onto the window and the Dock icon by hand; Stop and Quit while files are running (the runner's stop is tested). Send2Trash was checked separately with a test file in the real Trash; the test suite replaces it with a fake.
 
 ## Known limitations and next steps
 
@@ -123,6 +124,6 @@ Possible next steps, roughly by value:
 2. **Compare formats at equal visual quality for lossy `-b`.** Search each encoder's quality setting until a perceptual score (ssimulacra2 or butteraugli) matches the original, then compare sizes. MacPorts' libjxl has no `ssimulacra2` binary, so this needs a Python package or a build of it; check what exists first. This is what makes `-l -b --replace` trustworthy.
 3. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
 4. **Finder Quick Action** for right-click → Optimize. Dragging onto an icon is done (`--make-droplet`); a Quick Action could reuse `droplet.command()` in an Automator workflow.
-5. **Optional jpegli build in `--install`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
+5. **Optional jpegli build in `--install-tools`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
 6. Smaller items: `--json` output for scripting; animated GIF → AVIF (first frame only now); PNG `eXIf` orientation; elapsed time in the status line for single very large files.
-7. Run `--install` end to end on a Mac.
+7. Run `--install-tools` end to end on a Mac.

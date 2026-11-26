@@ -13,7 +13,7 @@ from imgopt import __version__, droplet
 from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
 from imgopt.files import find_images
 from imgopt.gui import launcher
-from imgopt.install import install
+from imgopt.install import check, install
 from imgopt.options import UsageError, int_range, percent
 from imgopt.pipeline import process_all
 from imgopt.report import Status, Summary, log, warn
@@ -54,7 +54,9 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
                         original's)
   -n, --dry-run         only report what would be saved
   -j, --jobs N          parallel jobs (default: CPU count)
-      --install         install/upgrade all tools via MacPorts
+      --install-tools   install/upgrade all tools via MacPorts or Homebrew
+                        (whichever is found); without either, list them
+      --check-tools     show which tools are installed, versions and paths
   -V, --version         show the version
   -h, --help            this help
 
@@ -94,7 +96,7 @@ def suggest() -> str:
     """Shown when run without arguments."""
     lines = ["imgopt — ImageOptim-style image optimizer. Suggested usage:", ""]
     if not all(have(t) for t in ("oxipng", "jpegtran", "gifsicle", "svgo")):
-        lines += ["  0. Install the tools first (MacPorts):", f"       {ME} --install", ""]
+        lines += ["  0. Install the tools first (MacPorts or Homebrew):", f"       {ME} --install-tools", ""]
     lines += [
         "  1. Preview what lossless optimization would save:",
         f"       {ME} -n ~/Pictures/web",
@@ -139,7 +141,8 @@ def build_parser() -> Parser:
     p.add_argument("--show-config", action="store_true", default=False)
     p.add_argument("--make-droplet", type=Path, default=None, metavar="APP")
     p.add_argument("--make-app", type=Path, default=None, metavar="APP")
-    p.add_argument("--install", action="store_true", default=False)
+    p.add_argument("--install-tools", action="store_true", default=False)
+    p.add_argument("--check-tools", action="store_true", default=False)
     p.add_argument("-V", "--version", action="store_true", default=False)
     p.add_argument("-h", "--help", action="store_true", default=False)
     p.add_argument("paths", nargs="*", default=[])
@@ -184,11 +187,16 @@ def _main(argv: list[str]) -> int:
         return _make_droplet(args)
     if args.make_app:
         return _make_app(args)
-    if args.install:
+    if args.install_tools:
         if not install():
             return 1
         if not args.paths:
             return 0
+        print()
+    elif args.check_tools:   # --install-tools already ends with the check
+        ok = check()
+        if not args.paths:
+            return 0 if ok else 1
         print()
     try:
         options = resolve(load(args.config), args.preset, _given(args))
@@ -207,7 +215,7 @@ def _main(argv: list[str]) -> int:
 
 
 def _make_droplet(args: argparse.Namespace) -> int:
-    if _given(args) or args.dry_run or args.paths or args.install or args.show_config:
+    if _given(args) or args.dry_run or args.paths or args.install_tools or args.check_tools or args.show_config:
         warn("--make-droplet only takes -p and -c; put other options in a preset")
         return 2
     try:
@@ -225,8 +233,8 @@ def _make_droplet(args: argparse.Namespace) -> int:
 
 
 def _make_app(args: argparse.Namespace) -> int:
-    if (_given(args) or args.dry_run or args.paths or args.install or args.show_config or args.preset
-            or args.config or args.make_droplet):
+    if (_given(args) or args.dry_run or args.paths or args.install_tools or args.check_tools or args.show_config
+            or args.preset or args.config or args.make_droplet):
         warn("--make-app takes no other options; presets are chosen in its window")
         return 2
     try:

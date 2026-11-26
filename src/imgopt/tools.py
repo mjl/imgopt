@@ -9,8 +9,9 @@ from pathlib import Path
 
 from imgopt.report import warn
 
-# MacPorts' directories, searched before PATH
-EXTRA_PATH: tuple[str, ...] = ("/opt/local/bin", "/opt/local/sbin")
+# MacPorts' then Homebrew's (Apple silicon, Intel) directories, searched
+# before PATH: apps and droplets started from Finder don't get the shell's PATH
+EXTRA_PATH: tuple[str, ...] = ("/opt/local/bin", "/opt/local/sbin", "/opt/homebrew/bin", "/usr/local/bin")
 
 
 def search_path() -> str:
@@ -30,7 +31,7 @@ def warn_missing() -> None:
     """Warn about missing tools that a whole format depends on."""
     for tool, kind in (("oxipng", "PNG"), ("gifsicle", "GIF"), ("svgo", "SVG")):
         if not have(tool):
-            warn(f"{tool} not found, {kind} files will be skipped (run: imgopt --install)")
+            warn(f"{tool} not found, {kind} files will be skipped (run: imgopt --install-tools)")
 
 
 def run(name: str, *args: str | int | Path, stdout: Path | None = None) -> bool:

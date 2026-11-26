@@ -3,10 +3,12 @@
 ## Unreleased
 
 ### Added
+- `--check-tools`: show which tools are installed, their versions and paths; exit status 1 if one is missing.
 - `--make-app APP`: create a macOS app with a window to drop images and folders on (or the Dock icon). A table shows each file's sizes, saving and result as it finishes, sortable; controls for preset, lossy, quality, max effort, keep metadata, formats to try, replace originals and dry run; Stop; totals. Presets come from the usual config file; `XDG_CONFIG_HOME` at the time the app is made is its fallback. Also `python -m imgopt.gui` and `imgopt-gui`. Built with PyObjC (already a dependency).
 - API: `optimize_all(..., progress=...)`: called as each file moves on, with `(path, step)` ("optimizing", "trying avif", …; `None` when done). A step towards a GUI app.
 
 ### Changed
+- `--install` is now `--install-tools`. It uses Homebrew when MacPorts isn't there (svgo as a formula, no npm, no sudo); with neither it lists the missing tools and where to get them. Tools in Homebrew's directories are found too, after MacPorts' (also from apps and droplets).
 - Python 3.11 is enough; 3.13 was required before.
 - API: `optimize_all()` returns an iterator instead of a list. It yields each `Result` as soon as its file is done, in the order the files finish (no longer the order found). It is a generator (typed `Generator[Result, None, None]`), so `close()` stops it; files are processed only as it is consumed; use `list(optimize_all(...))` for the old behaviour. Options and paths are still checked by the call itself. Leaving the loop early drops the files not started yet.
 - API: `best`, `exclude` and `also` take collections of format names (`best=["avif", "webp"]`), typed `Collection[Literal[...]]`; strings like `"avif,webp"` now raise `ValueError`.
