@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """--make-droplet: a macOS app to drop images and folders on (AppleScript,
 compiled with osacompile)."""
 

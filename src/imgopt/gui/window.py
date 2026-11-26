@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """The app window: drop images and folders on it, or on the Dock icon, to
 optimize them; a table shows each file's sizes and result as it finishes.
 

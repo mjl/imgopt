@@ -1,6 +1,9 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """imgopt — ImageOptim-style image optimizer built on current command-line tools."""
 
-__version__ = "0.7.0.20261113"
+__version__ = "1.0.20261126"
 
 from imgopt.api import Options, optimize, optimize_all
 from imgopt.report import Result

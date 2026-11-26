@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Smoke test with the real tools; skipped where they aren't installed."""
 
 import os

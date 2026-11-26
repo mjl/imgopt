@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Processing files: optimize in place, convert, apply the thresholds,
 write the results."""
 

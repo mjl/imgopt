@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Stand-in for the image tools. Installed under each tool's name; logs its
 arguments to $STUB_LOG and "optimizes" by truncating the input to
 $STUB_RATIO_<TOOL> of its size (default 0.9). A ratio of "fail" exits 1."""

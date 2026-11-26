@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """The work behind the app window, without AppKit: files and folders dropped
 on it are optimized one drop at a time in a background thread; the window
 reads the rows and totals from the main thread."""

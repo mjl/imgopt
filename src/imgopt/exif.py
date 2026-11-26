@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """EXIF orientation of JPEGs, via exiv2: read it, and make it a file's only
 EXIF data (so stripped photos still display upright)."""
 

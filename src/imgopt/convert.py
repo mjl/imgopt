@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """Conversion between formats: to AVIF, WebP and JPEG XL with their
 encoders, to PNG, JPEG and GIF through Pillow and the optimizers."""
 

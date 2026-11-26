@@ -7,12 +7,17 @@ ImageOptim-style image optimizer for macOS, built on current command-line tools 
 - Metadata (EXIF, XMP, comments) is stripped by default; colour profiles and the rotation of JPEGs are kept, so photos still display the right way up.
 - `--replace` moves originals to the Trash, so they can be put back from Finder.
 
+> [!WARNING]
+> This is a personal tool, written as a replacement for the no longer maintained [ImageOptim](https://imageoptim.com/mac). It works for me on my Macs; it may not work for you. It rewrites your image files in place: **use at your own risk**, and keep a backup. Issues and pull requests are welcome, but there is no support.
+
+imgopt was written with the help of Claude Opus 5.5.
+
 ## Install
 
 Requires macOS 14+, Python 3.11+ and [uv](https://docs.astral.sh/uv/).
 
 ```sh
-uv tool install .           # puts `imgopt` on your PATH
+uv tool install git+https://github.com/mjl/imgopt   # puts `imgopt` on your PATH
 imgopt --install-tools      # installs the image tools via MacPorts (asks for sudo) or Homebrew
 imgopt --check-tools        # shows which are installed, versions and paths
 ```
@@ -84,7 +89,7 @@ imgopt --make-droplet ~/Desktop/"For Web" -p for-web      # with a preset
 
 This creates an app to drag images and folders onto, in Finder or the Dock. When done it shows a notification with the savings, or a dialog with a "Show Log" button if some files couldn't be written; the full output is in `~/Library/Logs/imgopt-droplet.log`. Other options go into a preset (see Configuration).
 
-The droplet runs the imgopt installation it was made with, so make it from the installed `imgopt` (`uv tool install .`), not from a development checkout, and make it again if you move that installation.
+The droplet runs the imgopt installation it was made with, so make it from the installed `imgopt` (see Install), not from a development checkout, and make it again if you move that installation.
 
 ## Use from Python
 
@@ -131,9 +136,14 @@ Settable: `lossy`, `quality`, `max`, `keep-meta`, `best`, `exclude`, `also`, `re
 ## Development
 
 ```sh
+git clone https://github.com/mjl/imgopt && cd imgopt
 uv sync --extra dev
 uv run pytest                # stand-in tools; real-tool smoke tests run if installed
 uv run pytest -m 'not real'  # stand-in tools only
 ```
 
-See [HANDOFF.md](HANDOFF.md) for background, design decisions and known limitations, and [CHANGELOG.md](CHANGELOG.md) for changes.
+See [DESIGN.md](DESIGN.md) for background, design decisions and known limitations, and [CHANGELOG.md](CHANGELOG.md) for changes.
+
+## License
+
+BSD 3-Clause, see [LICENSE](../LICENSE).

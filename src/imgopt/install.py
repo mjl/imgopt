@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """--install-tools: install or upgrade the tools with the package manager
 found (MacPorts, else Homebrew); without either, list what to install by hand.
 --check-tools: show which tools are installed, where, and their versions."""

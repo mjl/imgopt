@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """The app icon, drawn with AppKit: a blue rounded square with a white photo
 symbol. Used for the window's Dock icon and alerts (window.py), and as .icns
 for the app made by --make-app (launcher.py)."""

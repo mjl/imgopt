@@ -1,8 +1,21 @@
 [project]
 name = "imgopt"
 dynamic = ["version"]
-description = "ImageOptim-style image optimizer built on current command-line tools (MacPorts)"
+description = "ImageOptim-style image optimizer for macOS, built on current command-line tools (MacPorts or Homebrew)"
 readme = "docs/README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+authors = [{ name = "Martin J. Laubach" }]
+keywords = ["image", "optimizer", "png", "jpeg", "avif", "webp", "jpeg-xl", "imageoptim", "macos"]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Environment :: Console",
+    "Environment :: MacOS X :: Cocoa",
+    "Intended Audience :: End Users/Desktop",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Topic :: Multimedia :: Graphics :: Graphics Conversion",
+]
 requires-python = ">=3.11"
 dependencies = [
     "exiv2>=0.17",
@@ -11,6 +24,10 @@ dependencies = [
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",   # native Trash for send2trash
     "send2trash>=1.8",
 ]
+
+[project.urls]
+Homepage = "https://github.com/mjl/imgopt"
+Changelog = "https://github.com/mjl/imgopt/blob/master/docs/CHANGELOG.md"
 
 [project.optional-dependencies]
 dev = ["pytest>=8"]
@@ -22,7 +39,7 @@ imgopt = "imgopt.cli:main"
 imgopt-gui = "imgopt.gui.window:main"
 
 [build-system]
-requires = ["hatchling>=1.25"]
+requires = ["hatchling>=1.27"]   # 1.27: SPDX license (PEP 639)
 build-backend = "hatchling.build"
 
 [tool.hatch.version]

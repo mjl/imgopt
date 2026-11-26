@@ -1,10 +1,8 @@
-# imgopt — handoff
-
-Nov 12, 2026 · @Mate
+# imgopt — design notes
 
 ## Purpose and background
 
-`imgopt` is a command-line tool that replaces the ImageOptim Mac app. It optimizes PNG, JPEG, GIF and SVG in place with current tools from MacPorts, and can also convert images between formats (AVIF, WebP, JPEG XL, PNG, JPEG, GIF).
+`imgopt` is a command-line tool that replaces the ImageOptim Mac app. It optimizes PNG, JPEG, GIF and SVG in place with current tools from MacPorts or Homebrew, and can also convert images between formats (AVIF, WebP, JPEG XL, PNG, JPEG, GIF).
 
 Why ImageOptim was dropped:
 
@@ -13,9 +11,9 @@ Why ImageOptim was dropped:
 - Newer compression isn't available in it: no AVIF, JPEG XL or jpegli.
 - No maintained fork exists. One ambitious one (`afanjul/ImageOptim`) has no releases and isn't trustworthy yet.
 
-Alternatives considered: patching the app's bundled tools (possible but fragile and easily undone), rebuilding from source (gains only the speed fix), and the paid apps Zipic and Clop. The user chose a script built on MacPorts.
+Alternatives considered: patching the app's bundled tools (possible but fragile and easily undone), rebuilding from source (gains only the speed fix), and the paid apps Zipic and Clop. I chose a script built on MacPorts.
 
-## Current state
+## Overview
 
 `imgopt` is a Python 3.11+ package (`src/imgopt/`), managed with uv. Its dependencies are `mozjpeg-lossless-optimization`, `exiv2` (python-exiv2, for EXIF), Pillow (conversions to PNG, JPEG, GIF) and `send2trash` with `pyobjc-framework-Cocoa` (native Trash, and the app window). The exiv2 wheel needs macOS 14+. It was rewritten from the bash script `imgopt.sh` (removed in 0.4.1; see the 0.1.x commits). On the test images both versions produced byte-identical files, except JPEGs, which mozjpeg makes smaller.
 
@@ -56,7 +54,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 
 | Decision | Why |
 | --- | --- |
-| MacPorts, not Homebrew | The user's choice. Tools stay current through `port upgrade`. |
+| MacPorts first, Homebrew as fallback | MacPorts is what I use; tools stay current through `port upgrade`. Homebrew is supported by `--install-tools` and tool lookup. |
 | MozJPEG as a Python module, not a port | The MacPorts package is an old 3.3.1 and can't be installed alongside libjpeg-turbo, which libjxl needs. The `mozjpeg-lossless-optimization` wheel bundles its own mozjpeg. On 12 desktop JPEGs (52 MB) it saved 10.5% vs jpegtran's 9.2%, with identical pixels, but JPEG runs take about twice as long (5 s → 10 s). jpegtran still runs and wins on some files. |
 | Other Python modules not used | pyoxipng gives identical output but bundles an older oxipng (9.x vs 10.2) and holds the GIL, so PNGs would run one at a time. imagequant and Pillow (WebP, AVIF) wrap the same libraries as pngquant, cwebp and avifenc, so there is nothing to gain. Pillow is used only where no command-line tool fits: decoding for conversions to PNG, JPEG and GIF (no MacPorts tool writes a PNG from a JPEG keeping its metadata), with the format's usual optimizers run afterwards. scour (SVG) is unmaintained since 2020 and weaker than svgo. |
 | Libraries for EXIF and Trash | python-exiv2 replaces hand-written JPEG segment code; pyexiv2 was rejected because its docs say it isn't thread-safe, piexif is unmaintained and `exif` can't add EXIF to a file without any. exiv2's XMP parser is initialised before the worker threads start, as its docs require; 8 threads × 50 files ran without errors. Send2Trash uses `NSFileManager.trashItemAtURL`, the same as Finder. |
@@ -65,7 +63,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Keep a result only if smaller | Every candidate is compared, and the original is replaced only by a smaller, non-empty result. |
 | Strip metadata but keep colour profiles | Matches ImageOptim's privacy behaviour without shifting colours. For rotated JPEGs only the orientation tag is written back, so they still display the right way up without leaking GPS or camera data. |
 | Converted files go next to the original | Never overwrites an existing file. `--replace` moves originals to the Trash, so they can be recovered. |
-| Files are replaced by rename: written under a temporary name next to the original, synced, then renamed over it | The original is whole at any moment, also on a full disk, a crash or a kill. Permissions are kept; the inode is not, so other hard links keep the old contents and extended attributes are dropped (the user doesn't need them). Read-only files are left alone. |
+| Files are replaced by rename: written under a temporary name next to the original, synced, then renamed over it | The original is whole at any moment, also on a full disk, a crash or a kill. Permissions are kept; the inode is not, so other hard links keep the old contents and extended attributes are dropped (not needed for web images). Read-only files are left alone. |
 | Config file in TOML at `$XDG_CONFIG_HOME/imgopt/` | TOML is read by the standard library (`tomllib`), allows comments, and presets map onto `[preset.NAME]` tables. `~/.config` rather than `~/Library/Application Support`, as usual for command-line tools. Keys are the long option names; values go through the same parsers as the command line. Options the config can set default to `argparse.SUPPRESS`, so only those actually given override it. `dry-run` is left out on purpose. |
 | Library API is a thin layer | `optimize()`/`optimize_all()` run the same `pipeline.process_all` as the command line, with options validated like the config file. Library calls don't read the config file unless asked, so results don't depend on whose machine runs them. Warnings go to the `imgopt` logger (the CLI adds a stderr handler) and, through a context variable set in each worker, into that file's `Result`. |
 | Droplet as AppleScript compiled by `osacompile` | Needs nothing beyond macOS, can be generated per preset, and stays ad-hoc signed because the bundle isn't changed afterwards. It runs `sys.executable -m imgopt` of the installation that made it, so it doesn't depend on the PATH apps get. The shell command is in Python (`droplet.command`) and tested by running it, without AppleScript. |

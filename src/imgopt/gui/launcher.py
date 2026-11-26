@@ -1,3 +1,6 @@
+# Copyright (c) 2026 Martin J. Laubach
+# SPDX-License-Identifier: BSD-3-Clause
+
 """--make-app: a macOS app that opens the imgopt window (window.py). The app is
 only a launcher: its executable is a shell script running this imgopt
 installation's Python, so it needs that installation and the tools."""
