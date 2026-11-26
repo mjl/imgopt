@@ -17,9 +17,10 @@ import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal, TypeAlias, get_args
 
 from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
+from imgopt.report import tilde
 from imgopt.settings import Settings
 
 # The options a config file may set, with their built-in defaults. Option
@@ -50,6 +51,11 @@ _LISTS: dict[str, Callable[[list[str]], object]] = {
 }
 
 
+# Where an option value comes from; a preset's name is Resolved.preset
+Source: TypeAlias = Literal["default", "config", "preset", "command line"]
+SOURCES: tuple[Source, ...] = get_args(Source)   # least specific first
+
+
 class ConfigError(ValueError):
     pass
 
@@ -68,12 +74,6 @@ def default_path() -> Path:
     if not os.path.isabs(base):   # the XDG spec says to ignore relative paths
         base = os.path.expanduser("~/.config")
     return Path(base) / "imgopt" / "config.toml"
-
-
-def tilde(path: Path) -> str:
-    home = os.path.expanduser("~")
-    s = str(path)
-    return "~" + s.removeprefix(home) if s == home or s.startswith(home + os.sep) else s
 
 
 def load(path: Path | None = None) -> Config:
@@ -144,19 +144,29 @@ class Resolved:
     cfg: Config
     preset: str | None
     values: dict[str, Any]
-    sources: dict[str, str]
-    order: list[str]              # the sources, least specific first
+    sources: dict[str, Source]
+
+    def _parsed(self) -> dict[str, Any]:
+        """The values in force, checked, by config key: best (with exclude
+        applied) and also as tuples of formats, exclude dropped."""
+        v = self.values
+        parsed = {**v, "best": parse_best(v["best"], v["exclude"]), "also": parse_also(v["also"])}
+        del parsed["exclude"]
+        if parsed["replace"] and not parsed["best"]:
+            raise UsageError("--replace needs --best")
+        return parsed
 
     def settings(self, dry_run: bool = False) -> Settings:
-        v = self.values
-        s = Settings(
-            lossy=v["lossy"], quality=v["quality"], max_effort=v["max"], keep_meta=v["keep-meta"],
-            best=parse_best(v["best"], v["exclude"]), also=parse_also(v["also"]), replace=v["replace"],
-            min_saving=v["min-saving"], dry_run=dry_run, keep_dates=v["keep-dates"],
-        )
-        if s.replace and not s.best:
-            raise UsageError("--replace needs --best")
-        return s
+        # Settings' fields are the option names with _ for -, so no mapping
+        # to maintain here
+        parsed = self._parsed()
+        del parsed["jobs"]   # not a setting: see jobs()
+        return Settings(**{k.replace("-", "_"): v for k, v in parsed.items()}, dry_run=dry_run)
+
+    def options(self) -> dict[str, Any]:
+        """The values in force as optimize_all options (best with exclude
+        applied)."""
+        return {k.replace("-", "_"): list(v) if isinstance(v, tuple) else v for k, v in self._parsed().items()}
 
     def jobs(self) -> int:
         return self.values["jobs"] or os.cpu_count() or 4
@@ -165,19 +175,21 @@ class Resolved:
         """The settings in force as config-file TOML, each commented with
         where it came from unless that is the built-in default. --best is
         shown with --exclude applied."""
-        s = self.settings()
-        values = {**self.values, "best": list(s.best), "also": list(s.also), "jobs": self.jobs()}
-        sources = {**self.sources, "best": max(self.sources["best"], self.sources["exclude"], key=self.order.index)}
-        if sources["jobs"] == "default":
-            sources["jobs"] = "CPU count"
-        del values["exclude"]
+        values = {**self._parsed(), "jobs": self.jobs()}
+        best = max(self.sources["best"], self.sources["exclude"], key=SOURCES.index)
+        labels: dict[str, str] = {**self.sources, "best": best}
+        for key, src in labels.items():
+            if src == "preset":
+                labels[key] = f"preset {self.preset}"
+        if labels["jobs"] == "default":
+            labels["jobs"] = "CPU count"
         lines = [f"# config file: {tilde(self.cfg.path)}" + ("" if self.cfg.found else " (not found)")]
         if self.cfg.presets:
             lines.append(f"# presets: {', '.join(self.cfg.presets)}")
         if self.preset:
             lines.append(f"# using preset: {self.preset}")
         lines.append("")
-        entries = [(f"{key} = {_toml(value)}", sources[key]) for key, value in values.items()]
+        entries = [(f"{key} = {_toml(value)}", labels[key]) for key, value in values.items()]
         width = max(len(e) for e, _ in entries)
         lines += [e if src == "default" else f"{e:{width}}  # {src}" for e, src in entries]
         return "\n".join(lines)
@@ -189,7 +201,7 @@ def _toml(value: object) -> str:
             return "true" if value else "false"
         case float():
             return f"{value:g}"
-        case list():
+        case list() | tuple():
             return "[" + ", ".join(f'"{v}"' for v in value) + "]"
     return str(value)
 
@@ -197,15 +209,16 @@ def _toml(value: object) -> str:
 def resolve(cfg: Config, preset: str | None, cli: dict[str, Any]) -> Resolved:
     """Option values in force: built-in defaults, overridden by the config
     file, then by PRESET, then by the command line (CLI)."""
-    layers = [("default", DEFAULTS), ("config", cfg.defaults)]
+    layers: list[tuple[Source, dict[str, Any]]] = [("default", DEFAULTS), ("config", cfg.defaults)]
     if preset is not None:
         if preset not in cfg.presets:
             have = ", ".join(cfg.presets) or f"none in {tilde(cfg.path)}"
             raise ConfigError(f"unknown preset '{preset}' (presets: {have})")
-        layers.append((f"preset {preset}", cfg.presets[preset]))
+        layers.append(("preset", cfg.presets[preset]))
     layers.append(("command line", cli))
-    values, sources = {}, {}
+    values: dict[str, Any] = {}
+    sources: dict[str, Source] = {}
     for source, layer in layers:
         for key, value in layer.items():
             values[key], sources[key] = value, source
-    return Resolved(cfg, preset, values, sources, [source for source, _ in layers])
+    return Resolved(cfg, preset, values, sources)

@@ -6,12 +6,15 @@ import os
 import shutil
 import subprocess
 from pathlib import Path
+from typing import TypeAlias
 
 from imgopt.report import warn
 
 # MacPorts' then Homebrew's (Apple silicon, Intel) directories, searched
 # before PATH: apps and droplets started from Finder don't get the shell's PATH
 EXTRA_PATH: tuple[str, ...] = ("/opt/local/bin", "/opt/local/sbin", "/opt/homebrew/bin", "/usr/local/bin")
+
+Arg: TypeAlias = str | int | Path   # a tool's command-line argument
 
 
 def search_path() -> str:
@@ -34,7 +37,7 @@ def warn_missing() -> None:
             warn(f"{tool} not found, {kind} files will be skipped (run: imgopt --install-tools)")
 
 
-def run(name: str, *args: str | int | Path, stdout: Path | None = None) -> bool:
+def run(name: str, *args: Arg, stdout: Path | None = None) -> bool:
     """Run tool NAME quietly (output to STDOUT if given). True if it exists and
     exited 0."""
     exe = which(name)
@@ -50,7 +53,7 @@ def run(name: str, *args: str | int | Path, stdout: Path | None = None) -> bool:
     return proc.returncode == 0
 
 
-def _arg(a: str | int | Path) -> str:
+def _arg(a: Arg) -> str:
     # a path like "-foo.png" would be read as an option
     if isinstance(a, Path) and str(a).startswith("-"):
         return f"./{a}"

@@ -1,11 +1,12 @@
 """--make-droplet: a macOS app to drop images and folders on (AppleScript,
 compiled with osacompile)."""
 
-import os
 import shlex
 import subprocess
 import sys
 from pathlib import Path
+
+from imgopt.files import new_app_path
 
 LOG = Path("~/Library/Logs/imgopt-droplet.log").expanduser()
 
@@ -62,10 +63,7 @@ def _string(s: str) -> str:
 def make(app: Path, preset: str | None, config: Path | None) -> Path:
     """Create the droplet APP (.app is added if missing); returns its path.
     Raises OSError if it exists or can't be created."""
-    if app.suffix != ".app":
-        app = app.with_name(app.name + ".app")
-    if os.path.lexists(app):
-        raise FileExistsError(f"{app} exists, not overwriting")
+    app = new_app_path(app)
     proc = subprocess.run(["/usr/bin/osacompile", "-o", str(app)], input=script(app.stem, preset, config),
                           capture_output=True, text=True)
     if proc.returncode != 0:

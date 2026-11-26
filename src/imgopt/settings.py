@@ -1,13 +1,26 @@
 from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, TypeAlias, get_args
 
-FORMATS = ("avif", "webp", "jxl", "png", "jpg", "gif")   # conversion targets
+# TypeAlias, not the type statement: that needs Python 3.12
+Format: TypeAlias = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # conversion targets
+FORMATS: tuple[Format, ...] = get_args(Format)
+
+
+def file_type(path: Path) -> str:
+    """PATH's format by its extension, named as in FORMATS (jpeg: jpg)."""
+    ext = path.suffix.lower().removeprefix(".")
+    return "jpg" if ext == "jpeg" else ext
 
 
 @dataclass(frozen=True)
 class Settings:
+    """The options for processing files; fields named as the options, with _
+    for - (config.Resolved.settings relies on that)."""
+
     lossy: bool = False
     quality: int = 80
-    max_effort: bool = False
+    max: bool = False               # slowest, strongest settings
     keep_meta: bool = False
     best: tuple[str, ...] = ()      # formats to try; the smallest wins
     also: tuple[str, ...] = ()      # formats to always write
@@ -15,7 +28,3 @@ class Settings:
     min_saving: float = 0.0         # percent
     dry_run: bool = False
     keep_dates: bool = False
-
-    def enough(self, before: int, after: int) -> bool:
-        """True if AFTER is smaller than BEFORE by at least min_saving percent."""
-        return after < before and (before - after) * 100 >= self.min_saving * before

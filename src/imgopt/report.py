@@ -7,6 +7,7 @@ from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import TextIO
 
 # Warnings go to this logger (the command line prints them to stderr) and to
@@ -109,12 +110,24 @@ class Status:
         self.shown = True
 
 
+def saving(before: int, after: int) -> float:
+    """Percent saved going from BEFORE to AFTER bytes; 0 if BEFORE is 0."""
+    return (before - after) * 100 / before if before else 0.0
+
+
 def pct(before: int, after: int) -> str:
-    return f"{(before - after) * 100 / before:.1f}"
+    return f"{saving(before, after):.1f}"
 
 
 def display(path: str) -> str:
     return path.removeprefix("./")
+
+
+def tilde(path: Path) -> str:
+    """PATH with the home folder as ~."""
+    home = os.path.expanduser("~")
+    s = str(path)
+    return "~" + s.removeprefix(home) if s == home or s.startswith(home + os.sep) else s
 
 
 @dataclass
@@ -185,7 +198,7 @@ class Summary:
             print("no images found")
             return
         saved = self.before - self.after
-        share = saved * 100 / self.before if self.before else 0
+        share = saving(self.before, self.after)
         verb = "would save" if self.dry_run else "saved"
         print(f"\n{self.files} files, {self.before} -> {self.after} bytes, {verb} {saved} bytes ({share:.1f}%)")
         if self.nkept:

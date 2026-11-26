@@ -1,10 +1,11 @@
+import dataclasses
 import tomllib
 from pathlib import Path
 
 import pytest
 
 from imgopt.cli import main
-from imgopt.config import Config, default_path, resolve
+from imgopt.config import DEFAULTS, Config, default_path, resolve
 from imgopt.settings import Settings
 
 CONFIG = """
@@ -131,3 +132,16 @@ def test_unknown_preset(config, capsys):
 def test_missing_config_file(capsys, tmp_path):
     assert main(["--config", str(tmp_path / "nope.toml"), "--show-config"]) == 2
     assert "nope.toml: no such file" in capsys.readouterr().err
+
+
+def test_settings_named_as_options():
+    """Resolved.settings() builds Settings from the option names."""
+    fields = {f.name for f in dataclasses.fields(Settings)}
+    assert fields == {k.replace("-", "_") for k in DEFAULTS} - {"exclude", "jobs"} | {"dry_run"}
+
+
+def test_options():
+    cfg = Config(Path("x.toml"), presets={"web": {"best": ["all"], "exclude": ["jxl"], "max": True}})
+    options = resolve(cfg, "web", {"quality": 60}).options()
+    assert options["best"] == ["avif", "webp", "png", "jpg", "gif"] and "exclude" not in options
+    assert options["max"] and options["quality"] == 60 and options["keep_meta"] is False

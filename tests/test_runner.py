@@ -131,7 +131,8 @@ def test_presets(config_home):
         'quality = 70\n[preset.web]\nlossy = true\nbest = "all"\nexclude = "jxl"\nreplace = true\n')
     assert presets() == ["web"]
     assert preset_values(None) == {"lossy": False, "quality": 70, "max": False, "keep_meta": False,
-                                   "best": [], "replace": False}
+                                   "best": [], "also": [], "replace": False, "min_saving": 0.0,
+                                   "keep_dates": False, "jobs": None}
     web = preset_values("web")
     assert web["lossy"] and web["replace"] and "jxl" not in web["best"] and "avif" in web["best"]
     with pytest.raises(ValueError, match="unknown preset"):

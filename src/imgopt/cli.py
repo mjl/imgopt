@@ -10,13 +10,13 @@ from pathlib import Path
 from typing import Any
 
 from imgopt import __version__, droplet
-from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve, tilde
+from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve
 from imgopt.files import find_images
 from imgopt.gui import launcher
 from imgopt.install import check, install
 from imgopt.options import UsageError, int_range, percent
 from imgopt.pipeline import process_all
-from imgopt.report import Status, Summary, log, warn
+from imgopt.report import Status, Summary, log, tilde, warn
 from imgopt.settings import Settings
 from imgopt.tools import have, warn_missing
 

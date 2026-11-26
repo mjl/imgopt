@@ -171,3 +171,9 @@ def test_options_match_config():
     keys = set(Options.__annotations__) | {"jobs"}
     assert keys == {k.replace("-", "_") for k in DEFAULTS} | {"dry_run", "preset", "config"}
     assert "jobs" in inspect.signature(imgopt.optimize_all).parameters
+
+
+def test_progress_type_exported():
+    import imgopt.api
+    import imgopt.pipeline
+    assert imgopt.api.Progress is imgopt.pipeline.Progress

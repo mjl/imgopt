@@ -39,7 +39,9 @@ def parse_best(best: list[str], exclude: list[str]) -> tuple[str, ...]:
     --best all."""
     if not best and not exclude:
         return ()
-    include, excluded, none = [], set(), False
+    include: list[str] = []
+    excluded: set[str] = set()
+    none = False
     for t in _tokens(best or ["all"]):
         if t == "all":
             include += FORMATS

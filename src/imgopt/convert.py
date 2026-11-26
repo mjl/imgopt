@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 from imgopt import optimizers
 from imgopt.optimizers import Best
 from imgopt.settings import Settings
-from imgopt.tools import have, run
+from imgopt.tools import Arg, have, run
 
 if TYPE_CHECKING:
     from PIL.Image import Image
@@ -28,8 +28,9 @@ def encode(src: Path, src_ext: str, fmt: str, out: Path, s: Settings, *, lossy: 
         return False
     work = out.with_suffix(".work")
     work.mkdir(exist_ok=True)
-    speed, effort = (3, 9) if s.max_effort else (6, 7)
+    speed, effort = (3, 9) if s.max else (6, 7)
     q = s.quality
+    mode: list[Arg]   # the encoder's options
     match fmt:
         case "avif":
             meta = [] if keep else ["--ignore-exif", "--ignore-xmp"]

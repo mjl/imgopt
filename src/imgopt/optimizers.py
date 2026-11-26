@@ -46,7 +46,7 @@ def png(best: Best, tmp: Path, s: Settings, keep: bool) -> None:
         best.consider(out, run("pngquant", f"--quality={qmin}-{s.quality}", "--speed", "1", *strip,
                                "--skip-if-larger", "--force", "--output", out, "--", best.path))
     out = tmp / "o.png"
-    args = ["-o", "max", "--zopfli"] if s.max_effort else ["-o", "4"]
+    args = ["-o", "max", "--zopfli"] if s.max else ["-o", "4"]
     if not keep:
         args += ["--strip", "safe"]
     best.consider(out, run("oxipng", *args, "--alpha", "-q", "--out", out, best.path))

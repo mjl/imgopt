@@ -13,7 +13,7 @@ from typing import Any
 from imgopt.api import optimize_all
 from imgopt.config import load, resolve
 from imgopt.files import find_images
-from imgopt.report import Result, collect
+from imgopt.report import Result, collect, saving
 
 
 class State(Enum):
@@ -42,7 +42,7 @@ class Row:
     def saved(self) -> float | None:
         """Percent saved, when done."""
         r = self.result
-        return (r.before - r.after) * 100 / r.before if r and r.before else None
+        return saving(r.before, r.after) if r and r.before else None
 
     @property
     def warnings(self) -> list[str]:
@@ -144,7 +144,7 @@ class Runner:
             before = sum(r.result.before for r in done if r.result)
             after = sum(r.result.after for r in done if r.result)
             verb = "would save" if all(r.dry_run for r in done) else "saved"
-            share = f" ({(before - after) * 100 / before:.1f}%)" if before else ""
+            share = f" ({saving(before, after):.1f}%)" if before else ""
             n = len(done)
             parts.append(f"{n} file{'s' if n != 1 else ''}: {size_text(before)} → {size_text(after)}, "
                          f"{verb} {size_text(before - after)}{share}")
@@ -243,12 +243,10 @@ def presets() -> list[str]:
 
 
 def preset_values(preset: str | None) -> dict[str, Any]:
-    """The values the window's controls show for PRESET (None: the config
-    file's defaults), as optimize_all options. best has exclude applied.
-    Raises ValueError for a bad config file or preset."""
-    s = resolve(load(), preset, {}).settings()
-    return {"lossy": s.lossy, "quality": s.quality, "max": s.max_effort, "keep_meta": s.keep_meta,
-            "best": list(s.best), "replace": s.replace}
+    """The values in force for PRESET (None: the config file's defaults), as
+    optimize_all options, for the window's controls. best has exclude
+    applied. Raises ValueError for a bad config file or preset."""
+    return resolve(load(), preset, {}).options()
 
 
 def run_options(preset: str | None, controls: dict[str, Any], dry_run: bool) -> dict[str, Any]:

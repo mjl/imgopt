@@ -10,7 +10,7 @@ The work happens in runner.Runner; this module is only the AppKit side.
 import os
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 import objc
 from AppKit import (
@@ -95,14 +95,23 @@ NO_PRESET = "No preset"
 TOP = 84        # height of the controls area
 BOTTOM = 30     # height of the footer
 
-# id, title, width, right-aligned, sort key
-COLUMNS: list[tuple[str, str, int, bool, Callable[[Row], Any]]] = [
-    ("file", "File", 300, False, lambda r: os.path.basename(r.path).lower()),
-    ("before", "Before", 90, True, lambda r: r.before),
-    ("after", "After", 90, True, lambda r: -1 if r.after is None else r.after),
-    ("saved", "Saved", 70, True, lambda r: -1000.0 if r.saved is None else r.saved),
-    ("status", "Status", 260, False, lambda r: r.status),
+
+class Column(NamedTuple):
+    ident: str
+    title: str
+    width: int
+    right: bool     # right-aligned, in a monospaced-digit font
+    key: Callable[[Row], Any]   # for sorting
+
+
+COLUMNS = [
+    Column("file", "File", 300, False, lambda r: os.path.basename(r.path).lower()),
+    Column("before", "Before", 90, True, lambda r: r.before),
+    Column("after", "After", 90, True, lambda r: -1 if r.after is None else r.after),
+    Column("saved", "Saved", 70, True, lambda r: -1000.0 if r.saved is None else r.saved),
+    Column("status", "Status", 260, False, lambda r: r.status),
 ]
+BY_IDENT = {c.ident: c for c in COLUMNS}
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -310,12 +319,12 @@ class Controller(NSObject):
     @objc.python_method
     def _table(self) -> NSTableView:
         table = NSTableView.alloc().initWithFrame_(NSMakeRect(0, 0, 900, 400))
-        for ident, title, width, _, _ in COLUMNS:
-            column = NSTableColumn.alloc().initWithIdentifier_(ident)
-            column.setTitle_(title)
-            column.setWidth_(width)
-            column.setSortDescriptorPrototype_(NSSortDescriptor.sortDescriptorWithKey_ascending_(ident, True))
-            if ident in ("before", "after", "saved"):
+        for c in COLUMNS:
+            column = NSTableColumn.alloc().initWithIdentifier_(c.ident)
+            column.setTitle_(c.title)
+            column.setWidth_(c.width)
+            column.setSortDescriptorPrototype_(NSSortDescriptor.sortDescriptorWithKey_ascending_(c.ident, True))
+            if c.right:
                 column.headerCell().setAlignment_(NSTextAlignmentRight)
             table.addTableColumn_(column)
         table.setUsesAlternatingRowBackgroundColors_(True)
@@ -526,7 +535,7 @@ class Controller(NSObject):
             label.setFrame_(NSMakeRect(2, 2, column.width() - 4, 16))
             label.setAutoresizingMask_(NSViewWidthSizable)
             label.setLineBreakMode_(NSLineBreakByTruncatingMiddle)
-            if ident in ("before", "after", "saved"):
+            if BY_IDENT[ident].right:
                 label.setAlignment_(NSTextAlignmentRight)
                 label.setFont_(NSFont.monospacedDigitSystemFontOfSize_weight_(0, 0))
             cell.addSubview_(label)
@@ -542,8 +551,7 @@ class Controller(NSObject):
         descriptors = table.sortDescriptors()
         if descriptors:
             d = descriptors[0]
-            key = next(k for ident, _, _, _, k in COLUMNS if ident == d.key())
-            self.sort = (key, bool(d.ascending()))
+            self.sort = (BY_IDENT[d.key()].key, bool(d.ascending()))
         else:
             self.sort = None
         self._reload()

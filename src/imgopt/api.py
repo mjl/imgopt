@@ -14,23 +14,21 @@ Warnings go to the "imgopt" logger, and to each Result's warnings.
 import contextlib
 import errno
 import os
-from collections.abc import Callable, Collection, Generator, Iterable
+from collections.abc import Collection, Generator, Iterable
 from pathlib import Path
 from typing import Any, Literal, TypeAlias, TypedDict, Unpack
 
 from imgopt.config import Config, default_path, load, resolve, validate
 from imgopt.files import find_images
-from imgopt.pipeline import process_all
+from imgopt.pipeline import Progress, process_all
 from imgopt.report import Result
-from imgopt.settings import Settings
+from imgopt.settings import Format, Settings
 from imgopt.tools import warn_missing
 
 # TypeAlias, not the type statement: that needs Python 3.12
 PathLike: TypeAlias = str | os.PathLike[str]
-Format: TypeAlias = Literal["avif", "webp", "jxl", "png", "jpg", "gif"]   # settings.FORMATS
-Progress: TypeAlias = Callable[[str, str | None], None]
 
-_LISTS = ("best", "exclude", "also")
+_LIST_OPTIONS = ("best", "exclude", "also")
 
 
 class Options(TypedDict, total=False):
@@ -151,7 +149,7 @@ def _results(files: list[str], settings: Settings, jobs: int, progress: Progress
 def _settings(options: dict[str, Any]) -> tuple[Settings, int]:
     preset, config = options.pop("preset", None), options.pop("config", None)
     dry_run = options.pop("dry_run", False)
-    for key in _LISTS:
+    for key in _LIST_OPTIONS:
         value = options.get(key)
         if isinstance(value, str) or not isinstance(value, Collection | None):
             raise ValueError(f'{key}: must be a collection of formats, e.g. ["avif", "webp"]')  # noqa: TRY004

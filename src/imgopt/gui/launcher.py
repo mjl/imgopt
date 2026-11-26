@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 from imgopt import __version__
+from imgopt.files import new_app_path
 from imgopt.gui import icon
 
 LOG = Path("~/Library/Logs/imgopt-app.log").expanduser()
@@ -59,10 +60,7 @@ def info(name: str) -> dict:
 def make(app: Path) -> Path:
     """Create the app APP (.app is added if missing); returns its path.
     Raises OSError if it exists or can't be created."""
-    if app.suffix != ".app":
-        app = app.with_name(app.name + ".app")
-    if os.path.lexists(app):
-        raise FileExistsError(f"{app} exists, not overwriting")
+    app = new_app_path(app)
     macos = app / "Contents" / "MacOS"
     macos.mkdir(parents=True)
     with open(app / "Contents" / "Info.plist", "wb") as f:

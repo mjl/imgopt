@@ -1,5 +1,6 @@
 """Finding images and changing files safely."""
 
+import errno
 import os
 import shutil
 from collections.abc import Callable, Iterator
@@ -30,7 +31,7 @@ def find_images(roots: list[str]) -> tuple[list[str], bool]:
 
     for root in roots:
         if not os.path.lexists(root):
-            onerror(FileNotFoundError(2, "no such file or directory", root))
+            onerror(FileNotFoundError(errno.ENOENT, "no such file or directory", root))
         elif os.path.basename(os.path.normpath(root)) in SKIP_DIRS:
             continue
         elif os.path.isdir(root):
@@ -113,6 +114,16 @@ def place_new(src: Path, target: Path) -> Placed:
         tmp.unlink(missing_ok=True)
         target.unlink(missing_ok=True)
         return Placed.FAILED
+
+
+def new_app_path(app: Path) -> Path:
+    """APP with .app added if missing, for a new app bundle (--make-droplet,
+    --make-app); raises FileExistsError if that exists."""
+    if app.suffix != ".app":
+        app = app.with_name(app.name + ".app")
+    if os.path.lexists(app):
+        raise FileExistsError(f"{app} exists, not overwriting")
+    return app
 
 
 def trash(path: Path) -> bool:

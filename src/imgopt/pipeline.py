@@ -7,7 +7,7 @@ import tempfile
 import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from imgopt.convert import encode
@@ -15,7 +15,7 @@ from imgopt.exif import jpeg_orientation, set_orientation
 from imgopt.files import Placed, place_new, replace_file, trash
 from imgopt.optimizers import OPTIMIZERS, Best, mozjpeg_optimize
 from imgopt.report import Result, collect, display, pct, step, steps, warn
-from imgopt.settings import Settings
+from imgopt.settings import Settings, file_type
 
 
 @dataclass
@@ -26,9 +26,31 @@ class Conversion:
     target: Path    # where it goes, next to the original
 
 
-def file_type(path: Path) -> str:
-    ext = path.suffix.lower().removeprefix(".")
-    return "jpg" if ext == "jpeg" else ext
+@dataclass
+class Job:
+    """A file being processed."""
+
+    name: str       # as given, for messages
+    f: Path
+    ext: str        # its type, see file_type()
+    tmp: Path       # its temp folder
+    s: Settings
+    stat: os.stat_result   # before any change
+
+    @property
+    def before(self) -> int:
+        return self.stat.st_size
+
+
+@dataclass
+class Outcome:
+    """What becomes of a file once optimized and converted."""
+
+    in_place: int   # the size of the file itself: optimized, or as before if left untouched
+    win: Conversion | None   # the conversion that won, if any
+    note: str = ""
+    copies: list[str] = field(default_factory=list)   # --also copies written
+    ok: bool = True
 
 
 Progress = Callable[[str, str | None], None]
@@ -85,101 +107,144 @@ def process(name: str, s: Settings, cancel: threading.Event) -> Result | None:
     before = stat.st_size
     if before == 0:
         return None
-
-    # A rotated JPEG (phone photo) would show sideways without its EXIF
-    # orientation: when stripping metadata, put that tag back.
-    keep = s.keep_meta
-    orientation = jpeg_orientation(f) if ext == "jpg" and not keep else None
-    if orientation == 1:
-        orientation = None
+    orientation = _orientation(f, ext, s)
 
     step("optimizing")
     with tempfile.TemporaryDirectory(prefix="imgopt.") as d:
-        tmp = Path(d)
-        best = Best(tmp / f"best.{ext}", before)
-        try:
-            shutil.copyfile(f, best.path)
-        except OSError as e:
-            warn(f"cannot read {display(name)}: {e.strerror}")
+        job = Job(name, f, ext, Path(d), s, stat)
+        optimized = _optimize(job, orientation)
+        if optimized is None:
             return Result(name, before, before, ok=False)
-        OPTIMIZERS[ext](best, tmp, s, keep)
-        original = f
-        if orientation:
-            stripped = _stripped(f, orientation, tmp)
-            if stripped and set_orientation(best.path, orientation):
-                best.refresh()
-                original = stripped
-            else:   # can't put the tag back: start over, keeping all metadata
-                shutil.copyfile(f, best.path)
-                best.refresh()
-                keep, orientation = True, None
-                OPTIMIZERS[ext](best, tmp, s, keep)
-        after = best.size
+        best, original, ckeep = optimized
         if cancel.is_set():
             return None
 
         # Conversions start from the original when lossy (no double
         # re-encoding), else from the lossless-optimized copy; both are
-        # already stripped of metadata. A remaining orientation tag must
-        # survive the conversion.
+        # already stripped of metadata.
         src = original if s.lossy else best.path
-        ckeep = keep or orientation is not None
-        win = None if ext == "svg" else _best_conversion(src, ext, f, after, tmp, s, ckeep)
-        extras = [] if ext == "svg" or s.dry_run else _extra_copies(src, original, ext, f, tmp, s, ckeep)
+        win = None if ext == "svg" else _best_conversion(job, src, best.size, ckeep)
+        extras = [] if ext == "svg" or s.dry_run else _extra_copies(job, src, original, ckeep)
         if cancel.is_set():
             return None
 
-        # apply the --min-saving threshold
-        note = ""
-        if win and not s.enough(before, win.size):
-            win = None
-        if after < before and not s.enough(before, after):
-            note = f"(only {pct(before, after)}% < {s.min_saving:g}%, untouched)"
-            after = before
-        # --replace: the original goes to the Trash as it was, not re-encoded
-        if win and s.replace:
-            after = before
-
-        ok = True
-        copies = []
+        out = _thresholds(s, before, best.size, win)
         if not s.dry_run:
-            if after < before:
-                if replace_file(best.path, f):
-                    _keep_date(f, stat, s)
-                else:
-                    warn(f"failed to write {display(name)}")
-                    after, ok = before, False
-            if win:
-                match place_new(win.path, win.target):
-                    case Placed.OK:
-                        _keep_date(win.target, stat, s)
-                    case Placed.EXISTS:
-                        _exists(win)
-                        win = None
-                    case Placed.FAILED:
-                        warn(f"failed to write {display(str(win.target))}")
-                        win, ok = None, False
-            for fmt, path in extras:
-                target = f.with_suffix(f".{fmt}")
-                match place_new(path, target):
-                    case Placed.OK:
-                        _keep_date(target, stat, s)
-                        copies.append(str(target))
-                    case Placed.FAILED:
-                        warn(f"failed to write {display(str(target))}")
-                        ok = False
+            _write(job, best, out, extras)
+    return _result(job, out)
 
+
+def _orientation(f: Path, ext: str, s: Settings) -> int | None:
+    """The EXIF orientation of the JPEG F, if not upright and metadata is
+    being stripped: a rotated JPEG (phone photo) would show sideways
+    without it, so it is put back."""
+    orientation = jpeg_orientation(f) if ext == "jpg" and not s.keep_meta else None
+    return None if orientation == 1 else orientation
+
+
+def _optimize(job: Job, orientation: int | None) -> tuple[Best, Path, bool] | None:
+    """Optimize JOB's file into its temp folder, putting ORIENTATION back.
+    Returns the optimized copy, the original for conversions to start from
+    (if stripped, with ORIENTATION), and whether conversions keep metadata;
+    None if the file can't be read."""
+    f, ext, tmp, s = job.f, job.ext, job.tmp, job.s
+    keep = s.keep_meta
+    best = Best(tmp / f"best.{ext}", job.before)
+    try:
+        shutil.copyfile(f, best.path)
+    except OSError as e:
+        warn(f"cannot read {display(job.name)}: {e.strerror}")
+        return None
+    OPTIMIZERS[ext](best, tmp, s, keep)
+    original = f
+    if orientation:
+        stripped = _stripped(f, orientation, tmp)
+        if stripped and set_orientation(best.path, orientation):
+            best.refresh()
+            original = stripped
+        else:   # can't put the tag back: start over, keeping all metadata
+            shutil.copyfile(f, best.path)
+            best.refresh()
+            keep, orientation = True, None
+            OPTIMIZERS[ext](best, tmp, s, keep)
+    # a remaining orientation tag must survive the conversions
+    return best, original, keep or orientation is not None
+
+
+def _thresholds(s: Settings, before: int, optimized: int, win: Conversion | None) -> Outcome:
+    """Apply --min-saving to the OPTIMIZED size and the conversion WIN, and
+    --replace."""
+    out = Outcome(optimized, win)
+    if win and not _enough(s, before, win.size):
+        out.win = None
+    if optimized < before and not _enough(s, before, optimized):
+        out.note = f"(only {pct(before, optimized)}% < {s.min_saving:g}%, untouched)"
+        out.in_place = before
+    # --replace: the original goes to the Trash as it was, not re-encoded
+    if out.win and s.replace:
+        out.in_place = before
+    return out
+
+
+def _enough(s: Settings, before: int, after: int) -> bool:
+    """True if AFTER is smaller than BEFORE by at least --min-saving percent."""
+    # not report.saving(): integers, so no float rounding at the threshold
+    return after < before and (before - after) * 100 >= s.min_saving * before
+
+
+def _write(job: Job, best: Best, out: Outcome, extras: list[tuple[str, Path]]) -> None:
+    """Write the optimized file BEST in place, the conversion and the EXTRAS
+    next to it, as OUT says; OUT is updated with what failed."""
+    f, before = job.f, job.before
+    if out.in_place < before:
+        if replace_file(best.path, f):
+            _keep_date(f, job.stat, job.s)
+        else:
+            warn(f"failed to write {display(job.name)}")
+            out.in_place, out.ok = before, False
+    if out.win:
+        match _place(job, out.win.path, out.win.target):
+            case Placed.EXISTS:
+                _exists(out.win)
+                out.win = None
+            case Placed.FAILED:
+                out.win, out.ok = None, False
+    for fmt, path in extras:
+        target = f.with_suffix(f".{fmt}")
+        match _place(job, path, target):
+            case Placed.OK:
+                out.copies.append(str(target))
+            case Placed.FAILED:
+                out.ok = False
+            # EXISTS: created since _extra_copies checked; silently skipped
+
+
+def _place(job: Job, src: Path, target: Path) -> Placed:
+    """Move SRC to TARGET unless that exists, giving it the original's date;
+    warns if it fails (not if TARGET exists)."""
+    placed = place_new(src, target)
+    match placed:
+        case Placed.OK:
+            _keep_date(target, job.stat, job.s)
+        case Placed.FAILED:
+            warn(f"failed to write {display(str(target))}")
+    return placed
+
+
+def _result(job: Job, out: Outcome) -> Result:
+    """The Result of OUT; with --replace, moves the original to the Trash."""
+    name, before, s, win = job.name, job.before, job.s, out.win
     if not win:
-        return Result(name, before, after, note, ok=ok, copies=copies)
-    kept = after
+        return Result(name, before, out.in_place, out.note, ok=out.ok, copies=out.copies)
+    kept, ok = out.in_place, out.ok
     if s.replace:
         kept = 0
-        if not s.dry_run and not trash(f):
-            kept, ok = after, False
-    note = f"[{ext} -> {win.fmt}: {win.target.name}]"
-    if after < before:
-        note += f", original {pct(before, after)}% smaller in place"
-    return Result(name, before, win.size, note, kept, ok, str(win.target), copies)
+        if not s.dry_run and not trash(job.f):
+            kept, ok = out.in_place, False
+    note = f"[{job.ext} -> {win.fmt}: {win.target.name}]"
+    if out.in_place < before:
+        note += f", original {pct(before, out.in_place)}% smaller in place"
+    return Result(name, before, win.size, note, kept, ok, str(win.target), out.copies)
 
 
 def _stripped(f: Path, orientation: int, tmp: Path) -> Path | None:
@@ -206,13 +271,13 @@ def _keep_date(path: Path, stat: os.stat_result, s: Settings) -> None:
             warn(f"could not keep the date of {display(str(path))}: {e.strerror}")
 
 
-def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Settings,
-                     keep: bool) -> Conversion | None:
-    """--best: the smallest conversion that beats SIZE and whose name is free.
-    With --max a JPEG is also encoded losslessly from its pixels as AVIF and
-    WebP."""
+def _best_conversion(job: Job, src: Path, size: int, keep: bool) -> Conversion | None:
+    """--best: the smallest conversion of SRC that beats SIZE and whose name
+    is free; KEEP: keep metadata. With --max a JPEG is also encoded
+    losslessly from its pixels as AVIF and WebP."""
+    f, ext, tmp, s = job.f, job.ext, job.tmp, job.s
     win = None
-    pixels = s.max_effort and ext == "jpg"
+    pixels = s.max and ext == "jpg"
     for fmt in s.best:
         if fmt == ext:
             continue
@@ -228,10 +293,11 @@ def _best_conversion(src: Path, ext: str, f: Path, size: int, tmp: Path, s: Sett
     return win
 
 
-def _extra_copies(src: Path, original: Path, ext: str, f: Path, tmp: Path, s: Settings,
-                  keep: bool) -> list[tuple[str, Path]]:
+def _extra_copies(job: Job, src: Path, original: Path, keep: bool) -> list[tuple[str, Path]]:
     """--also: copies in other formats, lossless where possible (from SRC), else
-    lossy at -q (from ORIGINAL); formats whose file already exists are skipped."""
+    lossy at -q (from ORIGINAL); formats whose file already exists are skipped.
+    KEEP: keep metadata."""
+    f, ext, tmp, s = job.f, job.ext, job.tmp, job.s
     copies = []
     for fmt in s.also:
         out = tmp / f"a.{fmt}"
