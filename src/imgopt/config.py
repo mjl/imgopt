@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Literal, TypeAlias, get_args
 
-from imgopt.options import UsageError, int_range, parse_also, parse_best, percent
+from imgopt.options import UsageError, int_range, parse_also, parse_best, perception_quality, percent
 from imgopt.report import tilde
 from imgopt.settings import Settings
 
@@ -31,6 +31,7 @@ from imgopt.settings import Settings
 DEFAULTS: dict[str, Any] = {
     "lossy": False,
     "quality": 80,
+    "perception-quality": None,   # off
     "max": False,
     "keep-meta": False,
     "best": [],
@@ -44,6 +45,7 @@ DEFAULTS: dict[str, Any] = {
 
 _NUMBERS: dict[str, Callable[[str], object]] = {
     "quality": int_range("quality", 0, 100),
+    "perception-quality": perception_quality,
     "min-saving": percent,
     "jobs": int_range("jobs", 1, None),
 }
@@ -127,7 +129,8 @@ def _value(key: str, value: object) -> object:
     if key not in DEFAULTS:
         raise UsageError(f"unknown option '{key}' (known: {', '.join(DEFAULTS)})")
     if key in _NUMBERS:
-        if isinstance(value, bool) or not isinstance(value, int | float):
+        off = key == "perception-quality" and value == "off"   # the one number that can be turned off
+        if isinstance(value, bool) or not isinstance(value, int | float) and not off:
             raise ValueError("must be a number")
         return _NUMBERS[key](str(value))
     if key in _LISTS:
@@ -155,6 +158,8 @@ class Resolved:
         v = self.values
         parsed = {**v, "best": parse_best(v["best"], v["exclude"]), "also": parse_also(v["also"])}
         del parsed["exclude"]
+        if parsed["perception-quality"] is None:   # off: left out, as before there was -Q
+            del parsed["perception-quality"]
         if parsed["replace"] and not parsed["best"]:
             raise UsageError("--replace needs --best")
         return parsed
@@ -164,6 +169,8 @@ class Resolved:
         # to maintain here
         parsed = self._parsed()
         del parsed["jobs"]   # not a setting: see jobs()
+        if "perception-quality" in parsed:   # -Q implies -l
+            parsed["lossy"] = True
         return Settings(**{k.replace("-", "_"): v for k, v in parsed.items()}, dry_run=dry_run)
 
     def options(self) -> dict[str, Any]:

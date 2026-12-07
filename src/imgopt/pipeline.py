@@ -4,6 +4,7 @@
 """Processing files: optimize in place, convert, apply the thresholds,
 write the results."""
 
+import dataclasses
 import os
 import shutil
 import tempfile
@@ -11,8 +12,10 @@ import threading
 from collections.abc import Callable, Generator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
+from functools import cached_property
 from pathlib import Path
 
+from imgopt import perceptual
 from imgopt.convert import encode
 from imgopt.exif import jpeg_orientation, set_orientation
 from imgopt.files import Placed, place_new, replace_file, trash
@@ -27,6 +30,7 @@ class Conversion:
     size: int
     fmt: str
     target: Path    # where it goes, next to the original
+    note: str = ""  # -Q: the quality used
 
 
 @dataclass
@@ -39,10 +43,17 @@ class Job:
     tmp: Path       # its temp folder
     s: Settings
     stat: os.stat_result   # before any change
+    note: str = ""  # -Q: the quality used in place
 
     @property
     def before(self) -> int:
         return self.stat.st_size
+
+    @cached_property
+    def reference(self) -> perceptual.Reference:
+        """-Q: the source to score lossy results against. The original that
+        conversions start from may be a stripped copy: same pixels."""
+        return perceptual.Reference(self.f)
 
 
 @dataclass
@@ -158,7 +169,7 @@ def _optimize(job: Job, orientation: int | None) -> tuple[Best, Path, bool] | No
     except OSError as e:
         warn(f"cannot read {display(job.name)}: {e.strerror}")
         return None
-    OPTIMIZERS[ext](best, tmp, s, keep)
+    _in_place(job, best, keep)
     original = f
     if orientation:
         stripped = _stripped(f, orientation, tmp)
@@ -169,9 +180,36 @@ def _optimize(job: Job, orientation: int | None) -> tuple[Best, Path, bool] | No
             shutil.copyfile(f, best.path)
             best.refresh()
             keep, orientation = True, None
-            OPTIMIZERS[ext](best, tmp, s, keep)
+            _in_place(job, best, keep)
     # a remaining orientation tag must survive the conversions
     return best, original, keep or orientation is not None
+
+
+def _in_place(job: Job, best: Best, keep: bool) -> None:
+    """Run the optimizers for JOB's type on BEST; KEEP: keep metadata. With
+    -Q, their lossy step at the quality perceptual.encode finds, or none if
+    -Q isn't reached."""
+    optimize, s = OPTIMIZERS[job.ext], job.s
+    if s.perception_quality is None or job.ext == "svg":   # svgo is never lossy
+        optimize(best, job.tmp, s, keep)
+        return
+
+    def produce(sq: Settings, path: Path) -> bool:
+        shutil.copyfile(best.path, path)   # a fresh copy for each probe
+        optimize(Best(path, best.size), path.parent, sq, keep)
+        return True
+
+    out = job.tmp / f"perceptual.{job.ext}"
+    # Probes without --max: it only changes the lossless steps (oxipng's
+    # effort), not the lossy steps' pixels, so the scores are the same, and
+    # the full-effort lossless pass runs once on the result instead of on
+    # every probe. Not oriented: the optimizers keep the pixels as stored,
+    # but may strip the EXIF orientation (_optimize puts it back afterwards).
+    ok, job.note = perceptual.encode(produce, out, dataclasses.replace(s, max=False), job.reference, oriented=False)
+    if ok:
+        best.consider(out)
+    if not ok or s.max:   # -Q not reached: lossless only
+        optimize(best, job.tmp, dataclasses.replace(s, lossy=False), keep)
 
 
 def _thresholds(s: Settings, before: int, optimized: int, win: Conversion | None) -> Outcome:
@@ -238,13 +276,15 @@ def _result(job: Job, out: Outcome) -> Result:
     """The Result of OUT; with --replace, moves the original to the Trash."""
     name, before, s, win = job.name, job.before, job.s, out.win
     if not win:
-        return Result(name, before, out.in_place, out.note, ok=out.ok, copies=out.copies)
+        note = out.note or (f"[{job.note}]" if job.note else "")
+        return Result(name, before, out.in_place, note, ok=out.ok, copies=out.copies)
     kept, ok = out.in_place, out.ok
     if s.replace:
         kept = 0
         if not s.dry_run and not trash(job.f):
             kept, ok = out.in_place, False
-    note = f"[{job.ext} -> {win.fmt}: {win.target.name}]"
+    q = f", {win.note}" if win.note else ""
+    note = f"[{job.ext} -> {win.fmt}: {win.target.name}{q}]"
     if out.in_place < before:
         note += f", original {pct(before, out.in_place)}% smaller in place"
     return Result(name, before, win.size, note, kept, ok, str(win.target), out.copies)
@@ -286,10 +326,10 @@ def _best_conversion(job: Job, src: Path, size: int, keep: bool) -> Conversion |
             continue
         step(f"trying {fmt}")
         out = tmp / f"c.{fmt}"
-        if encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep, pixels=pixels):
+        if (note := _encode(job, src, fmt, out, lossy=s.lossy, keep=keep, pixels=pixels)) is not None:
             csize = out.stat().st_size
             if csize < (win.size if win else size):
-                win = Conversion(out, csize, fmt, f.with_suffix(f".{fmt}"))
+                win = Conversion(out, csize, fmt, f.with_suffix(f".{fmt}"), note)
     if win and win.target.exists():
         _exists(win)
         return None
@@ -307,7 +347,20 @@ def _extra_copies(job: Job, src: Path, original: Path, keep: bool) -> list[tuple
         if fmt == ext or f.with_suffix(f".{fmt}").exists():
             continue
         step(f"copy {fmt}")
-        if (encode(src, ext, fmt, out, s, lossy=s.lossy, keep=keep)
-                or encode(original, ext, fmt, out, s, lossy=True, keep=keep)):
+        if (_encode(job, src, fmt, out, lossy=s.lossy, keep=keep) is not None
+                or _encode(job, original, fmt, out, lossy=True, keep=keep) is not None):
             copies.append((fmt, out))
     return copies
+
+
+def _encode(job: Job, src: Path, fmt: str, out: Path, *, lossy: bool, keep: bool, pixels: bool = False) -> str | None:
+    """convert.encode SRC as FMT into OUT; with -Q, if LOSSY, at the quality
+    perceptual.encode finds. The note on the quality used ("" without -Q);
+    None if nothing was written."""
+    def produce(s: Settings, path: Path) -> bool:
+        return encode(src, job.ext, fmt, path, s, lossy=lossy, keep=keep, pixels=pixels)
+
+    if not lossy or job.s.perception_quality is None:
+        return "" if produce(job.s, out) else None
+    ok, note = perceptual.encode(produce, out, job.s, job.reference, oriented=True)
+    return note if ok else None

@@ -256,6 +256,8 @@ def run_options(preset: str | None, controls: dict[str, Any], dry_run: bool) -> 
     """optimize_all options: the CONTROLS (as from preset_values) override
     PRESET, which overrides the config file, as on the command line."""
     options = dict(controls, exclude=[], dry_run=dry_run)   # best shown has exclude applied already
+    if "perception_quality" in options and options["perception_quality"] is None:
+        options["perception_quality"] = "off"   # None would mean "not given": the preset's would apply
     if not options.get("best"):
         options["replace"] = False
     if preset:

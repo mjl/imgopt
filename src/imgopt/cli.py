@@ -17,7 +17,8 @@ from imgopt.config import DEFAULTS, ConfigError, default_path, load, resolve
 from imgopt.files import find_images
 from imgopt.gui import launcher
 from imgopt.install import check, install
-from imgopt.options import UsageError, int_range, percent
+from imgopt.options import UsageError, int_range, perception_quality, percent
+from imgopt.perceptual import problem
 from imgopt.pipeline import process_all
 from imgopt.report import Status, Summary, log, tilde, warn
 from imgopt.settings import Settings
@@ -38,6 +39,12 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
 {b}Compression{r}
   -l, --lossy           allow lossy compression
   -q, --quality N       quality for lossy encodes, 0-100 (default 80)
+  -Q, --perception-quality N
+                        instead of -q, the lowest quality whose result
+                        reaches SSIMULACRA2 score N (30-95) against the
+                        source: 90 visually lossless, 80 high, 70 medium,
+                        50 low; implies -l. "off" or --no-perception-quality
+                        turns off what a config sets
   -m, --max             slowest/strongest settings
   -k, --keep-meta       keep EXIF etc. (default strips it but keeps colour
                         profiles and the rotation of JPEGs)
@@ -84,12 +91,15 @@ off what a config sets, e.g. --no-lossy.
   {ME} -l -q 75 -s 5 shots/          lossy, skip files saving < 5%
   {ME} -b all,-jxl photos/           lossless conversion, no JPEG XL
   {ME} -l -b all --replace photos/   smallest format wins, originals to Trash
+  {ME} -n -Q 80 -b all photos/       smallest format at equal visual quality
 
 Without -l, --best converts only losslessly (e.g. JPEG -> JXL, ~20% smaller).
 To JPEG only with -l; to GIF losslessly only if <= 256 colours. With -m,
 --best also encodes a JPEG's pixels losslessly as AVIF and WebP (can win for
 screenshots and graphics saved as JPEG).
-With -l, quality scales differ per encoder; check results before --replace.
+With -l, quality scales differ per encoder; check results before --replace,
+or use -Q to compare formats at the same visual quality (slower: several
+encodes per format).
 Short flags can be bundled (-nl), values given as --opt=value. Exit status
 is 1 if a file couldn't be written or a path doesn't exist, 2 on usage or
 config errors."""
@@ -129,6 +139,8 @@ def build_parser() -> Parser:
     flag = argparse.BooleanOptionalAction   # --lossy / --no-lossy
     p.add_argument("-l", "--lossy", action=flag)
     p.add_argument("-q", "--quality", type=int_range("quality", 0, 100))
+    p.add_argument("-Q", "--perception-quality", type=perception_quality)
+    p.add_argument("--no-perception-quality", dest="perception_quality", action="store_const", const=None)
     p.add_argument("-m", "--max", action=flag)
     p.add_argument("-k", "--keep-meta", action=flag)
     p.add_argument("-b", "--best", action="append")
@@ -212,6 +224,9 @@ def _main(argv: list[str]) -> int:
         return 0
     if not args.paths:
         print(usage())
+        return 2
+    if why := problem(settings):
+        warn(why)
         return 2
     warn_missing()
     return run(args.paths, settings, options.jobs())

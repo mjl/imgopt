@@ -23,6 +23,7 @@ class Settings:
 
     lossy: bool = False
     quality: int = 80
+    perception_quality: int | None = None   # -Q: a target SSIMULACRA2 score, replacing quality
     max: bool = False               # slowest, strongest settings
     keep_meta: bool = False
     best: tuple[str, ...] = ()      # formats to try; the smallest wins

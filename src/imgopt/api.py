@@ -23,6 +23,7 @@ from typing import Any, Literal, TypeAlias, TypedDict, Unpack
 
 from imgopt.config import Config, default_path, load, resolve, validate
 from imgopt.files import find_images
+from imgopt.perceptual import problem
 from imgopt.pipeline import Progress, process_all
 from imgopt.report import Result
 from imgopt.settings import Format, Settings
@@ -43,6 +44,11 @@ class Options(TypedDict, total=False):
     """Allow lossy compression (also for conversions)."""
     quality: int
     """Quality for lossy encodes, 0-100 (default 80)."""
+    perception_quality: int | Literal["off"]
+    """Instead of quality, encode at the lowest quality whose result reaches
+    this SSIMULACRA2 score against the source, 30-95 (90 visually lossless,
+    80 high, 70 medium, 50 low); implies lossy. "off" turns off what a
+    preset or config file sets. Needs djxl if best or also has jxl."""
     max: bool
     """Slowest, strongest settings."""
     keep_meta: bool
@@ -122,7 +128,8 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
         the order they finish.
 
     Raises:
-        ValueError: A bad option or config file.
+        ValueError: A bad option or config file, or perception_quality
+            can't be used (no scorer, or no djxl for jxl).
         FileNotFoundError: A path doesn't exist.
         Both are raised by the call itself, before any file is touched.
 
@@ -132,6 +139,8 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
     """
     # checked here, not in the generator, so errors come from the call
     settings, jobs = _settings(dict(options, jobs=jobs))
+    if why := problem(settings):
+        raise ValueError(why)
     names = [os.fspath(p) for p in paths]
     for name in names:
         if not os.path.lexists(name):

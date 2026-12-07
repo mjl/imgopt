@@ -10,6 +10,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from PIL import Image, ImageFilter, ImageOps
 
 from imgopt.cli import main
 from imgopt.tools import which
@@ -86,3 +87,41 @@ def test_lossy_replace(tmp_path, capsys, monkeypatch):
     (winner,) = d.iterdir()
     assert winner.suffix in (".avif", ".webp", ".jxl")
     assert decodes(winner, tmp_path)
+
+
+def test_perception_quality(tmp_path, capsys):
+    """-Q with the real encoders and scorer, on a rotated JPEG too: every
+    copy is scored (the orientations match) and reaches the target."""
+    pytest.importorskip("imgopt.ssimulacra2")
+    from imgopt.ssimulacra2 import score
+
+    # smooth, with some noise, like a photo: pixels() has a fine colour
+    # pattern that lossy WebP can't reach 80 on, even at -q 100
+    grey = Image.linear_gradient("L").resize((W, H))
+    noise = Image.effect_noise((W, H), 40).filter(ImageFilter.GaussianBlur(1))
+    photo = Image.merge("RGB", (Image.blend(grey, noise, 0.3), Image.blend(grey.rotate(90).resize((W, H)), noise, 0.3),
+                                Image.radial_gradient("L").resize((W, H))))
+    d = tmp_path / "img"
+    d.mkdir()
+    photo.save(d / "a.png")
+    photo.save(d / "b.jpg", quality=95)
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    photo.save(d / "r.jpg", quality=95, exif=exif)   # shown turned
+
+    def decoded(path: Path) -> Image.Image:
+        if path.suffix == ".jxl":
+            subprocess.run([which("djxl"), path, tmp_path / "d.png"], capture_output=True, check=True)
+            path = tmp_path / "d.png"
+        with Image.open(path) as im:
+            return ImageOps.exif_transpose(im)
+
+    sources = {p.stem: decoded(p) for p in d.iterdir()}
+    assert sources["r"].size == (H, W)
+    assert main(["-Q", "80", "-a", "avif,webp,jxl", str(d)]) == 0
+    out = capsys.readouterr().out
+    # in place: each file scored (a PNG usually stays lossless: pngquant can't reach 80)
+    assert "not scored" not in out and out.count("≈") + out.count("[lossless]") == 3, out
+    for stem, source in sources.items():
+        for fmt in ("avif", "webp", "jxl"):
+            assert score(source, decoded(d / f"{stem}.{fmt}")) >= 80, (stem, fmt)

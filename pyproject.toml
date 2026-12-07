@@ -20,8 +20,10 @@ requires-python = ">=3.11"
 dependencies = [
     "exiv2>=0.17",
     "mozjpeg-lossless-optimization>=1.3",
+    "numpy>=1.26",                                             # ssimulacra2 metric
     "pillow>=11",                                              # --max: JPEG -> PNG for --best
     "pyobjc-framework-Cocoa>=10; sys_platform == 'darwin'",   # native Trash for send2trash
+    "scipy>=1.11",                                             # ssimulacra2 metric (blur)
     "send2trash>=1.8",
 ]
 

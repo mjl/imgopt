@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Add: `-Q N`, `--perception-quality N`: each lossy encode uses the lowest quality whose result reaches SSIMULACRA2 score N against the source; formats in `-b` are compared at equal visual quality. Config key `perception-quality`, API `perception_quality`; the app's quality slider can set it ("Visual quality").
+- Change: `--check-tools` also checks `djxl` (needed to score JPEG XL with `-Q`).
+- Change: new dependencies numpy and scipy (SSIMULACRA2 scoring for `-Q`).
+
 ## 1.0 — 2026-11-26
 
 - Add: `--make-app`, a macOS app with a window to drop images on; shows each file's result as it finishes.

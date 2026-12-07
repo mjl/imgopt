@@ -95,6 +95,9 @@ from imgopt.settings import FORMATS
 
 NAME = "imgopt"
 NO_PRESET = "No preset"
+ENCODER, VISUAL = "Encoder quality", "Visual quality"   # what the quality slider sets: -q or -Q
+RANGES = {ENCODER: (0, 100), VISUAL: (30, 95)}
+VISUAL_TIP = "Target SSIMULACRA2 score: 90 visually lossless, 80 high, 70 medium, 50 low"
 TOP = 84        # height of the controls area
 BOTTOM = 30     # height of the footer
 
@@ -249,6 +252,13 @@ class Controller(NSObject):
         self.preset.setAction_("presetChanged:")
         self.lossy = NSButton.checkboxWithTitle_target_action_("Lossy", None, None)
         self.lossy.setToolTip_("Allow lossy compression, also for conversions")
+        self.quality_mode = NSPopUpButton.alloc().initWithFrame_pullsDown_(NSMakeRect(0, 0, 140, 26), False)
+        self.quality_mode.addItemsWithTitles_([ENCODER, VISUAL])
+        self.quality_mode.setTarget_(self)
+        self.quality_mode.setAction_("qualityModeChanged:")
+        self.mode = ENCODER
+        self.qualities = {ENCODER: 80, VISUAL: 80}   # each mode keeps its own value
+        self.lossy_before = False   # the Lossy checkbox before visual mode checked it
         self.quality = NSSlider.sliderWithValue_minValue_maxValue_target_action_(80, 0, 100, self, "qualityChanged:")
         self.quality.setFrameSize_((120, 20))
         self.quality.widthAnchor().constraintEqualToConstant_(120).setActive_(True)
@@ -271,7 +281,7 @@ class Controller(NSObject):
         self.clear_button.setToolTip_("Remove finished files from the list")
 
         row1 = [NSTextField.labelWithString_("Preset:"), self.preset, self.lossy,
-                NSTextField.labelWithString_("Quality:"), self.quality, self.quality_label,
+                self.quality_mode, self.quality, self.quality_label,
                 self.max, self.keep_meta]
         row2 = [NSTextField.labelWithString_("Try formats:"), self.formats, self.replace, self.dry_run]
         self._stack(content, row1, [], h - 40, w)
@@ -371,21 +381,24 @@ class Controller(NSObject):
         except ValueError as e:
             self._alert(f"Preset {preset} can't be used" if preset else "The config file can't be used", str(e))
             return
+        visual = values.get("perception_quality")   # left out when off
+        self.qualities = {ENCODER: values["quality"], VISUAL: visual or 80}
+        self.mode = ENCODER   # without restoring Lossy: it is set here
         self.lossy.setState_(values["lossy"])
-        self.quality.setIntValue_(values["quality"])
+        self._set_mode(ENCODER if visual is None else VISUAL)
         self.max.setState_(values["max"])
         self.keep_meta.setState_(values["keep_meta"])
         for i, fmt in enumerate(FORMATS):
             self.formats.setSelected_forSegment_(fmt in values["best"], i)
         self.replace.setState_(values["replace"])
-        self.qualityChanged_(None)
         self.formatsChanged_(None)
 
     @objc.python_method
     def _controls(self) -> dict[str, Any]:
         return {
             "lossy": bool(self.lossy.state()),
-            "quality": int(self.quality.intValue()),
+            "quality": self.qualities[ENCODER],
+            "perception_quality": self.qualities[VISUAL] if self.mode == VISUAL else None,
             "max": bool(self.max.state()),
             "keep_meta": bool(self.keep_meta.state()),
             "best": [fmt for i, fmt in enumerate(FORMATS) if self.formats.isSelectedForSegment_(i)],
@@ -393,7 +406,34 @@ class Controller(NSObject):
         }
 
     def qualityChanged_(self, sender):
+        self.qualities[self.mode] = int(self.quality.intValue())
         self.quality_label.setStringValue_(str(self.quality.intValue()))
+
+    def qualityModeChanged_(self, sender):
+        self._set_mode(self.quality_mode.titleOfSelectedItem())
+
+    @objc.python_method
+    def _set_mode(self, mode: str) -> None:
+        """Make the slider set MODE's quality. Visual quality implies lossy:
+        Lossy is checked and disabled while in it, and restored after."""
+        visual = mode == VISUAL
+        if visual and self.mode != VISUAL:
+            self.lossy_before = bool(self.lossy.state())
+        elif not visual and self.mode == VISUAL:
+            self.lossy.setState_(self.lossy_before)
+        self.mode = mode
+        self.quality_mode.selectItemWithTitle_(mode)
+        lo, hi = RANGES[mode]
+        self.quality.setMinValue_(lo)
+        self.quality.setMaxValue_(hi)
+        self.quality.setIntValue_(self.qualities[mode])
+        tip = VISUAL_TIP if visual else "Encoder quality for lossy encodes"
+        self.quality.setToolTip_(tip)
+        self.quality_mode.setToolTip_(tip)
+        if visual:
+            self.lossy.setState_(True)
+        self.lossy.setEnabled_(not visual)
+        self.qualityChanged_(None)
 
     def formatsChanged_(self, sender):
         self.replace.setEnabled_(any(self.formats.isSelectedForSegment_(i) for i in range(len(FORMATS))))

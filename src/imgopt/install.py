@@ -47,6 +47,8 @@ TOOLS = [
     Tool("cwebp", "WebP", "webp", "webp", "https://developers.google.com/speed/webp", "-version"),
     Tool("gif2webp", "GIF-to-WebP", "webp", "webp", "https://developers.google.com/speed/webp", "-version"),
     Tool("cjxl", "JPEG-XL", "libjxl", "jpeg-xl", "https://github.com/libjxl/libjxl"),
+    # decodes JPEG XL for -Q's scoring; comes with cjxl
+    Tool("djxl", "JPEG-XL-decode", "libjxl", "jpeg-xl", "https://github.com/libjxl/libjxl"),
 ]
 
 

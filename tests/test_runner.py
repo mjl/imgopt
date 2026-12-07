@@ -151,3 +151,25 @@ def test_run_options(config_home):
     assert options["preset"] == "web" and options["dry_run"]
     assert options["config"] == config_home / "imgopt" / "config.toml"
     assert options["exclude"] == []                    # the controls' best is final
+
+
+def test_preset_perception_quality(config_home):
+    (config_home / "imgopt" / "config.toml").write_text("[preset.web]\nperception-quality = 70\n")
+    assert preset_values("web")["perception_quality"] == 70
+    assert "perception_quality" not in preset_values(None)   # off: left out
+
+
+def test_run_options_perception_quality_off(config_home):
+    """The window sends None for encoder quality mode: it must override a
+    preset's -Q, so it becomes "off"."""
+    assert run_options(None, {"perception_quality": None}, False)["perception_quality"] == "off"
+    assert run_options(None, {"perception_quality": 80}, False)["perception_quality"] == 80
+
+
+def test_perception_quality_off_overrides_preset(stubs, images, config_home, runner):
+    (config_home / "imgopt" / "config.toml").write_text("[preset.web]\nperception-quality = 70\n")
+    runner.submit([str(images / "a.png")], run_options("web", {"perception_quality": None}, False))
+    (row,) = done(runner)
+    assert row.state is State.DONE and row.result.note == ""
+    assert runner.poll()[1] == []                      # no complaint about a missing scorer
+    assert not stubs.calls("pngquant")                 # not lossy either: -Q implied it

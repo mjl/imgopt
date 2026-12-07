@@ -35,6 +35,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Option | What it does |
 | --- | --- |
 | `-l`, `-q N` | Allow lossy compression; quality 0–100, default 80 |
+| `-Q N` | Instead of `-q`: the lowest quality reaching SSIMULACRA2 score N against the source; implies `-l` |
 | `-m` | Slowest, strongest settings |
 | `-k` | Keep metadata. The default strips EXIF/XMP/comments but keeps colour profiles |
 | `-b LIST` | Also try avif, webp, jxl, png, jpg, gif (or `all`) and keep the smallest file; with `-m` also lossless AVIF/WebP from a JPEG's pixels |
@@ -68,7 +69,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | Library API is a thin layer | `optimize()`/`optimize_all()` run the same `pipeline.process_all` as the command line, with options validated like the config file. Library calls don't read the config file unless asked, so results don't depend on whose machine runs them. Warnings go to the `imgopt` logger (the CLI adds a stderr handler) and, through a context variable set in each worker, into that file's `Result`. |
 | Droplet as AppleScript compiled by `osacompile` | Needs nothing beyond macOS, can be generated per preset, and stays ad-hoc signed because the bundle isn't changed afterwards. It runs `sys.executable -m imgopt` of the installation that made it, so it doesn't depend on the PATH apps get. The shell command is in Python (`droplet.command`) and tested by running it, without AppleScript. |
 | App window in PyObjC, launched by a script bundle | PyObjC is already a dependency (send2trash), reaches all of AppKit, and lets the window call `optimize_all` in-process with a progress callback: no second language and no machine-readable CLI output to parse. SwiftUI isn't reachable from Python; a Swift app running the CLI would still need the uv and MacPorts installs. The bundle's executable `exec`s this installation's Python, so the app isn't self-contained; bundling Python, the tools and their libraries (py2app plus relinking, signing) is only worth it for distribution. Since the process is python, `gui/window.py` sets the menu name and icon itself and turns off AppKit's opening of command-line arguments. |
-| Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for an equal-quality search (see Next steps). |
+| Python, not bash | The bash version needed an awk EXIF parser, worker re-execution through `xargs` and signal tricks, and had no tests. Python makes these plain code with pytest coverage, and is needed anyway for the equal-quality search (`-Q`). |
 
 ## How it works
 
@@ -90,9 +91,21 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `gui/runner.py` | The window's work without AppKit: a background thread runs each drop through `optimize_all`; rows, totals, presets for the controls |
 | `gui/launcher.py` | `--make-app`: an `.app` bundle whose executable is a shell script running `python -m imgopt.gui` |
 | `gui/icon.py` | The app icon, drawn with AppKit (Dock, alerts, `.icns`) |
+| `perceptual.py` | `-Q`: the quality search, decoding results for scoring, the source as reference |
+| `ssimulacra2.py` | SSIMULACRA2 in numpy/scipy (within ~0.6 points of the reference tool); `prepare()` computes the source's side once per image |
 | `install.py` | `--install-tools`: detects MacPorts / Homebrew / neither, installs or lists the tools; `--check-tools` |
 
 Each file is processed in a thread; the tools run as subprocesses. A user's file is only replaced if the result is smaller and passes the `-s` threshold: the result is written under a temporary name (`NAME.imgopt-tmp`) and renamed over it. Converted files claim their name atomically (`O_EXCL`), then are written the same way. On Ctrl-C the tools die with the signal, running jobs skip any write they haven't started and finish one they have, and the exit status is 130. SIGTERM and SIGHUP are handled the same way, except that tools already running finish first.
+
+### Visual quality (`-Q`)
+
+Every lossy path already derives its settings from `Settings.quality`, so `perceptual.encode` re-runs the existing code with `quality=q` for different `q`: once as a wrapper around the in-place optimizers (`pipeline._in_place`, each probe on a fresh copy in its own folder, since they change their input and use fixed temp names) and once around `convert.encode` (`pipeline._encode`, for `--best` and `--also`). Each probe is decoded, scored against the source, and the smallest result reaching the target wins. The search starts at 50; after a miss it tries 100 (if that misses too, the target is out of reach), then interpolates between the scores of the nearest probes below and above the target, falling back to bisection, and stops at a result less than 1 point above the target or after 7 probes; usually 3–4. It assumes the score rises with quality, but takes the smallest passing result among all probes, so a non-monotonic encoder still gets a valid one. With `-m`, in-place probes run without it (it only changes oxipng's effort, not the lossy steps' pixels) and the result gets one full-effort lossless pass. If even 100 misses, the encode is dropped; an encode that fails isn't retried at other qualities.
+
+The reference is the source decoded once per file. Conversions see a JPEG turned by its EXIF orientation (as `convert._open` gives them), so their results are decoded turned as a viewer would: avifenc stores the orientation as irot/imir, which Pillow reports as EXIF orientation; cwebp keeps the EXIF; cjxl puts it in the JPEG XL header and djxl applies it. Hence Pillow plus `exif_transpose` for all formats, with `djxl` to PNG first for JPEG XL. The in-place optimizers never turn pixels but may strip the tag, so they are compared as stored. Checked with a rotated JPEG and the MacPorts tools; cjpegli wasn't installed to check.
+
+Not scored, plain `-q` instead: animated images (only the first frame would be compared), images the scorer refuses (under 8×8). SVG is never lossy. Probes run one after another within a file; files still run in parallel.
+
+The scorer is a Python port rather than the reference binary, which MacPorts and Homebrew don't ship. Scoring dominates `-Q`'s run time; scoring downscaled images or sample tiles was tried and rejected, since their error varies too much per image to pick the right quality.
 
 ## Testing
 
@@ -109,7 +122,7 @@ Still unchecked: `--install-tools` end to end; dragging onto the window and the 
 
 Known limitations:
 
-- **Lossy `-b` doesn't compare at equal quality.** `-q 80` means something slightly different to each encoder, and AVIF tends to win while looking a bit softer.
+- **Lossy `-b` doesn't compare at equal quality with `-q`.** `-q 80` means something slightly different to each encoder, and AVIF tends to win while looking a bit softer. `-Q` fixes this at the cost of several encodes per format.
 - **PNG `eXIf` rotation isn't checked.** Only JPEGs get their orientation tag written back after stripping.
 - **No jpegli out of the box.** Lossy JPEG uses jpegoptim unless the user builds `cjpegli` from google/jpegli.
 - **No fallback when the winning format's file name is taken.** If `photo.avif` already exists, imgopt warns and keeps only the in-place result instead of trying the next-best format.
@@ -119,9 +132,8 @@ Known limitations:
 Possible next steps, roughly by value:
 
 1. **Skip files already optimized with the same settings.** Re-running on a folder reprocesses everything, which is slow since mozjpeg runs on every JPEG. A cache in `~/Library/Caches/imgopt` keyed by path, size, modification time and settings would make repeat runs nearly instant; `--force` would bypass it.
-2. **Compare formats at equal visual quality for lossy `-b`.** Search each encoder's quality setting until a perceptual score (ssimulacra2 or butteraugli) matches the original, then compare sizes. MacPorts' libjxl has no `ssimulacra2` binary, so this needs a Python package or a build of it; check what exists first. This is what makes `-l -b --replace` trustworthy.
-3. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
-4. **Finder Quick Action** for right-click → Optimize. Dragging onto an icon is done (`--make-droplet`); a Quick Action could reuse `droplet.command()` in an Automator workflow.
-5. **Optional jpegli build in `--install-tools`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
-6. Smaller items: `--json` output for scripting; animated GIF → AVIF (first frame only now); PNG `eXIf` orientation; elapsed time in the status line for single very large files.
-7. Run `--install-tools` end to end on a Mac.
+2. **Fall back to the next-best format** when the winner's file name is taken, instead of giving up on conversion.
+3. **Finder Quick Action** for right-click → Optimize. Dragging onto an icon is done (`--make-droplet`); a Quick Action could reuse `droplet.command()` in an Automator workflow.
+4. **Optional jpegli build in `--install-tools`** (clone google/jpegli, build with cmake, copy `cjpegli` into PATH). If added, guard against re-encoding already-compressed JPEGs on every `-l` run (e.g. skip if the estimated quality is at or below `-q`); jpegoptim `--max` does this itself.
+5. Smaller items: `--json` output for scripting; animated GIF → AVIF (first frame only now); PNG `eXIf` orientation; elapsed time in the status line for single very large files.
+6. Run `--install-tools` end to end on a Mac.

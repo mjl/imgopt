@@ -23,6 +23,11 @@ def int_range(name: str, lo: int, hi: int | None):
     return parse
 
 
+def perception_quality(value: str) -> int | None:
+    """-Q: a target SSIMULACRA2 score, or "off" (None)."""
+    return None if value == "off" else int_range("perception-quality", 30, 95)(value)
+
+
 def percent(value: str) -> float:
     if not re.fullmatch(r"\d+(\.\d*)?|\.\d+", value) or float(value) > 100:
         raise argparse.ArgumentTypeError("min-saving must be a percentage, 0-100")

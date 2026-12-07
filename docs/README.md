@@ -39,12 +39,14 @@ imgopt -n ~/Pictures/web                 # preview lossless savings
 imgopt -s 3 ~/Pictures/web               # optimize, only files shrinking >= 3%
 imgopt -n -l -b all ~/Pictures/web       # preview smallest modern format, lossy
 imgopt -l -b all --replace photos/       # smallest format wins, originals to Trash
+imgopt -n -Q 80 -b all photos/           # smallest format at equal visual quality
 imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 ```
 
 | Option | What it does |
 | --- | --- |
 | `-l`, `-q N` | Allow lossy compression; quality 0–100, default 80 |
+| `-Q N` | Instead of `-q`, use the lowest quality whose result reaches SSIMULACRA2 score N (30–95); implies `-l`. `-Q off` turns it off |
 | `-m` | Slowest, strongest settings |
 | `-k` | Keep all metadata |
 | `-d` | Keep modification dates; converted copies get the original's date |
@@ -66,6 +68,12 @@ Every option has a long name (`--lossy`, `--quality`, …); yes/no options also 
 
 Without `-l`, `-b` only converts losslessly (e.g. JPEG → JXL, about 20% smaller). Conversion to JPEG needs `-l` and an image without transparency; to GIF is lossless only for images with at most 256 colours and no partial transparency, else needs `-l`. An animated GIF becomes an APNG, or its first frame for AVIF and JPEG. With `-m`, `-b` also encodes a JPEG's pixels losslessly as AVIF and WebP, which can win for screenshots and graphics saved as JPEG. With `-l`, quality scales differ per encoder; check results before using `--replace`.
 
+### Visual quality (`-Q`)
+
+`-q 80` means something different to each encoder, so `-l -b` tends to pick the format that degrades most. With `-Q N` each lossy encode (pngquant, cjpegli/jpegoptim, gifsicle `--lossy`, and every lossy conversion) is tried at several qualities: the result is decoded and scored with [SSIMULACRA2](https://github.com/cloudinary/ssimulacra2) against the source, and the smallest one reaching N is kept. Rough scale: 90 visually lossless, 80 high, 70 medium, 50 low. The score is relative to the source, which may already be lossy: `-Q 90` on a mediocre JPEG keeps its artefacts, it doesn't undo them.
+
+The chosen quality and score are shown after the file name, e.g. `[q57 ≈80.4]` or `[jpg -> avif: photo.avif, q40 ≈80.9]`; `[lossless]` if the smallest result reaching N has the source's pixels (e.g. pngquant can't reach N on a photo). If even quality 100 misses N, that encode is dropped: the file only gets its lossless optimizations, and that format isn't a candidate (`[-Q 80 not reached]`). Animated images and images under 8×8 pixels can't be scored and use `-q` (`[q80, not scored: animated]`). It is slower: up to 7 encodes per lossy step. JPEG XL needs `djxl` (part of libjxl, installed with `cjxl`) to be scored.
+
 In a terminal, each line starts with a `[done/total]` counter. Symlinks are not followed; `.git`, `node_modules` and Trash folders are skipped. Exit status is 0 on success, 1 if a file couldn't be written or a path doesn't exist, 2 on usage errors and 130 on Ctrl-C, SIGTERM or SIGHUP.
 
 ## App
@@ -76,7 +84,7 @@ imgopt --make-app ~/Applications/imgopt
 
 This creates an app with a window to drop images and folders on (or on its Dock icon, or File → Open). A table shows each file's size before and after, the saving and the result (optimized, converted to another format, no gain, failed) as it finishes; click a column header to sort, double-click a row to show the file in Finder. The footer shows the totals.
 
-The controls above the table set the options for the next drop: preset, lossy and quality, max effort, keep metadata, the formats to try, replacing originals, and dry run. Choosing a preset sets the controls to its values; options without a control (min-saving, also, keep-dates) come from the preset and the config file. Drops are processed one after another; Stop drops the waiting files, and files being processed finish. Warnings that aren't about one file, such as missing tools, are shown once in an alert.
+The controls above the table set the options for the next drop: preset, lossy and quality (encoder quality `-q`, or visual quality `-Q`, which implies lossy), max effort, keep metadata, the formats to try, replacing originals, and dry run. Choosing a preset sets the controls to its values; options without a control (min-saving, also, keep-dates) come from the preset and the config file. Drops are processed one after another; Stop drops the waiting files, and files being processed finish. Warnings that aren't about one file, such as missing tools, are shown once in an alert.
 
 Like the droplet, the app runs the imgopt installation it was made with, so make it from the installed `imgopt`. It reads the same config file as the command line; since apps started from Finder don't get the shell's environment, an `XDG_CONFIG_HOME` set when the app is made is written into it as the fallback (make the app again if that changes); one set when the app starts takes precedence. The preset list is read when the window opens. Its log is `~/Library/Logs/imgopt-app.log`. Without making an app: `python -m imgopt.gui [FILE|DIR ...]`, or `imgopt-gui`.
 
@@ -131,7 +139,7 @@ keep-meta = true
 best = "none"             # turn off a default set above
 ```
 
-Settable: `lossy`, `quality`, `max`, `keep-meta`, `best`, `exclude`, `also`, `replace`, `min-saving`, `keep-dates`, `jobs`. `dry-run` can only be given on the command line. Unknown keys and bad values are errors (exit status 2). `imgopt --show-config` (with `-p` and other options as needed) prints the resulting settings as TOML, each value commented with where it came from.
+Settable: `lossy`, `quality`, `perception-quality` (a number, or `"off"`), `max`, `keep-meta`, `best`, `exclude`, `also`, `replace`, `min-saving`, `keep-dates`, `jobs`. `dry-run` can only be given on the command line. Unknown keys and bad values are errors (exit status 2). `imgopt --show-config` (with `-p` and other options as needed) prints the resulting settings as TOML, each value commented with where it came from.
 
 ## Development
 
