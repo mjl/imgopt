@@ -3,11 +3,10 @@
 
 """Finding and running the external image tools."""
 
-import contextlib
 import functools
 import os
 import shutil
-import subprocess
+import signal
 from pathlib import Path
 from typing import TypeAlias
 
@@ -48,12 +47,21 @@ def run(name: str, *args: Arg, stdout: Path | None = None) -> bool:
         return False
     cmd = [exe, *map(_arg, args)]
     env = {**os.environ, "PATH": search_path()}   # e.g. svgo needs node
+    out = (str(stdout), os.O_WRONLY | os.O_CREAT | os.O_TRUNC) if stdout else (os.devnull, os.O_WRONLY)
+    # posix_spawn, not fork + exec (subprocess): tools run from worker threads
+    # while others work, and fork runs other libraries' fork handlers, which
+    # can deadlock with another thread (OpenBLAS' did, scoring for -Q). The
+    # child opens its stdin/stdout/stderr itself; SIGPIPE and SIGXFSZ, which
+    # Python ignores and a child would inherit, go back to their defaults as
+    # subprocess does.
+    actions = [(os.POSIX_SPAWN_OPEN, 0, os.devnull, os.O_RDONLY, 0),
+               (os.POSIX_SPAWN_OPEN, 1, *out, 0o666),
+               (os.POSIX_SPAWN_OPEN, 2, os.devnull, os.O_WRONLY, 0)]
     try:
-        with open(stdout, "wb") if stdout else contextlib.nullcontext(subprocess.DEVNULL) as out:
-            proc = subprocess.run(cmd, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL, env=env)
+        pid = os.posix_spawn(exe, cmd, env, file_actions=actions, setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
     except OSError:
         return False
-    return proc.returncode == 0
+    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
 
 
 def _arg(a: Arg) -> str:

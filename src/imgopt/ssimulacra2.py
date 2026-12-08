@@ -13,9 +13,9 @@ downsampling in linear RGB) an SSIM error map and an edge difference map
 the 4-norm, a weighted sum of these 108 values mapped to a 0..100 scale.
 """
 
-# No BLAS (matrix products, np.dot): worker threads run the tools (fork +
-# exec) while others score, and OpenBLAS' fork handler can then deadlock
-# with a BLAS call in progress. The products here are tiny anyway.
+# No BLAS (matrix products, np.dot): a BLAS call in progress can deadlock
+# with OpenBLAS' fork handler when another thread forks. tools.run doesn't
+# fork, but other code might; the products here are tiny anyway.
 
 import math
 from collections.abc import Callable, Iterable, Iterator
