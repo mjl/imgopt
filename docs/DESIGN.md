@@ -44,7 +44,7 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `-a LIST` | Always write extra copies in these formats |
 | `-s PCT` | Leave a file untouched unless it shrinks by at least PCT % |
 | `-n` | Dry run: only report savings |
-| `-j N` | Parallel jobs, default = CPU count |
+| `-j N` | Parallel jobs, default = CPU count (half that with `-m`) |
 | `--install-tools` | Install or upgrade all tools via MacPorts (svgo via npm), else Homebrew, then check them; without either, list the missing ones |
 | `--check-tools` | Show each tool's status, version and path |
 | `-p NAME`, `-c FILE`, `--show-config` | Preset from the config file, another config file, show the settings in force |
@@ -91,6 +91,8 @@ Setup: `uv sync --extra dev`, then `.venv/bin/imgopt` (or `uv run imgopt`). Test
 | `gui/runner.py` | The window's work without AppKit: a background thread runs each drop through `optimize_all`; rows, totals, presets for the controls |
 | `gui/launcher.py` | `--make-app`: an `.app` bundle whose executable is a shell script running `python -m imgopt.gui` |
 | `gui/icon.py` | The app icon, drawn with AppKit (Dock, alerts, `.icns`) |
+| `gui/views.py` | The window's custom-drawn views: banner, savings ring, drop zone, cards, the list's saved bar and status badge |
+| `gui/thumbs.py` | The list's thumbnails, made with Pillow in background threads |
 | `perceptual.py` | `-Q`: the quality search, decoding results for scoring, the source as reference |
 | `ssimulacra2.py` | SSIMULACRA2 in numpy/scipy (within ~0.6 points of the reference tool); `prepare()` computes the source's side once per image |
 | `install.py` | `--install-tools`: detects MacPorts / Homebrew / neither, installs or lists the tools; `--check-tools` |

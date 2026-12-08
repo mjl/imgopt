@@ -56,7 +56,7 @@ imgopt -a webp,avif img/                 # also write WebP and AVIF copies
 | `-a LIST` | Always write extra copies in these formats |
 | `-s PCT` | Leave a file untouched unless it shrinks by at least PCT % |
 | `-n` | Dry run: only report savings |
-| `-j N` | Parallel jobs, default = CPU count |
+| `-j N` | Parallel jobs, default = CPU count (half that with `-m`) |
 | `--install-tools` | Install or upgrade the tools via MacPorts (svgo via npm) or else Homebrew; without either, list the missing tools and where to get them |
 | `--check-tools` | Show each tool's status, version and path; exit status 1 if one is missing (optional `cjpegli` aside) |
 | `-p NAME` | Use a preset from the config file |
@@ -82,7 +82,7 @@ In a terminal, each line starts with a `[done/total]` counter. Symlinks are not 
 imgopt --make-app ~/Applications/imgopt
 ```
 
-This creates an app with a window to drop images and folders on (or on its Dock icon, or File → Open). A table shows each file's size before and after, the saving and the result (optimized, converted to another format, no gain, failed) as it finishes; click a column header to sort, double-click a row to show the file in Finder. The footer shows the totals.
+This creates an app with a window to drop images and folders on (or on its Dock icon, or File → Open). A list shows each file with a thumbnail, its size before and after, the saving and the result (optimized, converted to another format, no gain, failed) as it finishes; click a column header to sort, double-click a row to show the file in Finder, ⌘+ and ⌘− to zoom the list. The banner at the top shows the total saved; the footer how far the list is.
 
 The controls above the table set the options for the next drop: preset, lossy and quality (encoder quality `-q`, or visual quality `-Q`, which implies lossy), max effort, keep metadata, the formats to try, replacing originals, and dry run. Choosing a preset sets the controls to its values; options without a control (min-saving, also, keep-dates) come from the preset and the config file. Drops are processed one after another; Stop drops the waiting files, and files being processed finish. Warnings that aren't about one file, such as missing tools, are shown once in an alert.
 
@@ -119,7 +119,7 @@ results = list(imgopt.optimize_all(["img/"], best=["all"], progress=progress))
 
 Keyword options are the long option names with `_` for `-` (`keep_meta=True`, `min_saving=5`); `best`, `exclude` and `also` take collections of format names (`best=["all"]`, `exclude={"jxl"}`). Plus `dry_run=`, `preset=` and `config=`. They are typed and documented in `imgopt.Options`, so IDEs complete and check them. The config file is only read if `preset` or `config` is given. Bad options raise `ValueError`; missing paths raise `FileNotFoundError`. A file that couldn't be written has `ok=False` and the reason in `warnings`. Warnings are also logged to the `imgopt` logger.
 
-`optimize_all()` returns an iterator that yields each result as soon as its file is done, in the order the files finish, so results can be shown while the rest are still running. Files are processed only as it is consumed: use `list()` to get them all at once. It checks the options and paths when called, before any file is touched. Its `progress` callback runs in the worker threads, so it must be thread-safe and quick. Leaving the loop early (or calling `close()`) drops the files not started yet; files already being processed finish any write they started.
+`optimize_all()` returns an iterator that yields each result as soon as its file is done, in the order the files finish, so results can be shown while the rest are still running. Files are processed only as it is consumed: use `list()` to get them all at once. It checks the options and paths when called, before any file is touched. Its `progress` callback runs in the worker threads, so it must be thread-safe and quick. Leaving the loop early (or calling `close()`) drops the files not started yet; files already being processed finish any write they started. To stop from another thread (a Stop button) while the loop runs on, pass `cancel=imgopt.Cancel()` and call its `set()`: files not started are dropped, and the image tools running are terminated instead of finishing (they only write temporary files); the files stopped are not yielded.
 
 ## Configuration
 

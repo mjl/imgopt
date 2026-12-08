@@ -22,6 +22,7 @@ from imgopt.files import Placed, place_new, replace_file, trash
 from imgopt.optimizers import OPTIMIZERS, Best, mozjpeg_optimize
 from imgopt.report import Result, collect, display, pct, step, steps, warn
 from imgopt.settings import Settings, file_type
+from imgopt.tools import Cancelled, cancelled_by
 
 
 @dataclass
@@ -70,14 +71,16 @@ class Outcome:
 Progress = Callable[[str, str | None], None]
 
 
-def process_all(names: list[str], s: Settings, jobs: int,
-                progress: Progress | None = None) -> Generator[tuple[str, Result | None], None, None]:
+def process_all(names: list[str], s: Settings, jobs: int, progress: Progress | None = None,
+                cancel: threading.Event | None = None) -> Generator[tuple[str, Result | None], None, None]:
     """Process NAMES in JOBS threads, yielding (name, result) as each file
     finishes. PROGRESS, if given, is called from the threads with (name,
     step) as a file moves on, and (name, None) when it is done. If the caller
     stops early (Ctrl-C, or leaving the loop), files not started yet are
-    dropped, and running jobs finish any write they started."""
-    cancel = threading.Event()
+    dropped, and running jobs finish any write they started. Setting CANCEL
+    does the same while the caller goes on reading: the files stopped are
+    yielded with None; a tools.Cancel also stops their running tools."""
+    cancel = cancel or threading.Event()
     pool = ThreadPoolExecutor(jobs)
     try:
         futures = {pool.submit(_process_one, name, s, cancel, progress): name for name in names}
@@ -92,9 +95,11 @@ def process_all(names: list[str], s: Settings, jobs: int,
 
 def _process_one(name: str, s: Settings, cancel: threading.Event, progress: Progress | None) -> Result | None:
     on_step = (lambda what: progress(name, what)) if progress else None
-    with collect() as warnings, steps(on_step):
+    with collect() as warnings, steps(on_step), cancelled_by(cancel):
         try:
             result = process(name, s, cancel)
+        except Cancelled:   # nothing written: tools only write temp files
+            result = None
         except Exception as e:   # one bad file must not stop the run
             warn(f"{name}: {e!r}")
             result = Result(name, 0, 0, ok=False)

@@ -8,21 +8,62 @@ reads the rows and totals from the main thread."""
 import contextlib
 import os
 import queue
+import re
 import threading
+import time
 from dataclasses import dataclass
 from enum import Enum
+from pathlib import Path
 from typing import Any
 
 from imgopt.api import optimize_all
 from imgopt.config import load, resolve
 from imgopt.files import find_images
 from imgopt.report import Result, collect, saving
+from imgopt.settings import file_type
+from imgopt.tools import Cancel
 
 
 class State(Enum):
     WAITING = "Waiting"
     RUNNING = "Running"
     DONE = "Done"
+    STOPPED = "Stopped"
+
+
+# Below this percentage saved, a file shows as "No gain" (it is still
+# written: the saving is real, if not worth mentioning)
+MIN_GAIN = 1.0
+
+
+class Info(Enum):
+    """A piece of a file's second status line, shown with an icon."""
+
+    STEP = "step"           # while running: "Trying avif"
+    FORMAT = "format"       # the format change: "PNG → WEBP"
+    TRASHED = "trashed"     # the original, after a conversion
+    KEPT = "kept"
+    NOTE = "note"           # what the command line shows after the name
+    COPIES = "copies"       # --also
+    DRY_RUN = "dry run"
+
+
+Detail = list[tuple[Info, str]]
+
+
+# a conversion not written, its target existing: "(would be 1234 bytes)"
+_WOULD_BE = re.compile(r"\(would be (\d+) bytes\)")
+
+
+class Kind(Enum):
+    """What the window's status badge says; the label is the value."""
+
+    WAITING = "Waiting"
+    RUNNING = "Working"
+    OPTIMIZED = "Optimized"
+    CONVERTED = "Converted"
+    NO_GAIN = "No gain"
+    FAILED = "Failed"
     STOPPED = "Stopped"
 
 
@@ -34,6 +75,7 @@ class Row:
     before: int
     state: State = State.WAITING
     step: str = ""                  # while running, e.g. "trying avif"
+    started: float | None = None    # time.monotonic() when it started running
     result: Result | None = None    # when done
     dry_run: bool = False
 
@@ -52,6 +94,13 @@ class Row:
         return self.result.warnings if self.result else []
 
     @property
+    def short_warnings(self) -> list[str]:
+        """The warnings without the file's folder: the list shows it, and
+        a full path pushes the gist out of sight."""
+        folder = os.path.dirname(self.path) + os.sep
+        return [_WOULD_BE.sub(lambda m: f"({size_text(int(m[1]))})", w.replace(folder, "")) for w in self.warnings]
+
+    @property
     def status(self) -> str:
         match self.state, self.result:
             case State.RUNNING, _:
@@ -61,15 +110,80 @@ class Row:
             case state, _:
                 return state.value
 
+    @property
+    def badge(self) -> tuple[Kind, str, Detail]:
+        """The status as a badge, the detail shown after it, and more
+        detail for a second line."""
+        match self.state, self.result:
+            case State.RUNNING, _:
+                return Kind.RUNNING, "", [(Info.STEP, self.step.capitalize())] if self.step else []
+            case State.DONE, Result() as r:
+                headline, more = result_detail(r)
+                if self.dry_run:
+                    more.append((Info.DRY_RUN, "dry run"))
+                return result_kind(r), headline, more
+            case State.STOPPED, _:
+                return Kind.STOPPED, "", []
+        return Kind.WAITING, "", []
+
+
+def result_kind(r: Result) -> Kind:
+    if not r.ok:
+        return Kind.FAILED
+    if r.converted:
+        return Kind.CONVERTED
+    return Kind.OPTIMIZED if saving(r.before, r.after) >= MIN_GAIN else Kind.NO_GAIN
+
+
+def _format(path: str) -> str:
+    return file_type(Path(path)).upper()
+
+
+def result_detail(r: Result) -> tuple[str, Detail]:
+    """What became of a file, for the badge: nothing after it (the badge
+    says it); and more: the format change and the original's fate, the note
+    the command line shows (the quality -Q chose, why it was left
+    untouched), the extra copies."""
+    if r.converted:
+        more = [(Info.FORMAT, f"{_format(r.path)} → {_format(r.converted)}"),
+                (Info.KEPT, "original kept") if r.kept else (Info.TRASHED, "original in Trash")]
+    else:
+        more = [(Info.NOTE, note)] if (note := r.note.strip("[]()")) else []
+    if r.copies:
+        more.append((Info.COPIES, "also " + ", ".join(_format(c) for c in r.copies)))
+    return "", more
+
+
+def converted_text(r: Result) -> str:
+    original = "kept" if r.kept else "to Trash"
+    return f"→ {os.path.basename(r.converted or '')}, original {original}"
+
 
 def outcome(r: Result) -> str:
     """What happened to a file, in a few words."""
-    if not r.ok:
-        return "Failed"
-    if r.converted:
-        original = "kept" if r.kept else "to Trash"
-        return f"→ {os.path.basename(r.converted)}, original {original}"
-    return "Optimized" if r.after < r.before else "No gain"
+    kind = result_kind(r)
+    return converted_text(r) if kind is Kind.CONVERTED else kind.value
+
+
+@dataclass(frozen=True)
+class Totals:
+    """The numbers behind the window's header and footer."""
+
+    files: int          # rows done, with a result
+    before: int         # their sizes
+    after: int
+    dry_run: bool       # all of them were dry runs
+    finished: int       # rows done or stopped
+    total: int          # all rows
+
+    @property
+    def saved(self) -> int:
+        return self.before - self.after
+
+    @property
+    def share(self) -> float:
+        """Percent saved; 0 when nothing is done."""
+        return saving(self.before, self.after) if self.before else 0.0
 
 
 class Runner:
@@ -91,6 +205,8 @@ class Runner:
         self._busy = 0                     # batches queued or running
         # stop() bumps this; a batch submitted before stops, later ones run
         self._generation = 0
+        self._cancel: Cancel | None = None   # stops the running batch's tools
+        self._dropped: list[str] = []        # the paths of batches stop() dropped before they ran
         self._queue: queue.Queue[tuple[list[str], dict[str, Any], int]] = queue.Queue()
         # daemon: quitting must not wait for queued drops; stop() first to
         # let running files finish their writes
@@ -104,10 +220,14 @@ class Runner:
             self._queue.put((paths, options, self._generation))
 
     def stop(self) -> None:
-        """Drop the queued batches; the running one stops after its next
-        file (files being processed finish their writes)."""
+        """Drop the queued batches, and stop the running one at once: its
+        image tools are terminated (they only write temporary files); files
+        being written finish their writes."""
         with self._lock:
             self._generation += 1
+            cancel = self._cancel
+        if cancel is not None:
+            cancel.set()
 
     @property
     def running(self) -> bool:
@@ -132,6 +252,20 @@ class Runner:
             self.rows = [r for r in self.rows if r.state in (State.WAITING, State.RUNNING)]
             self._index = {r.path: i for i, r in enumerate(self.rows)}
             self._changed = set()
+            self._dropped = []
+
+    def can_resume(self) -> bool:
+        with self._lock:
+            return bool(self._dropped) or any(r.state is State.STOPPED for r in self.rows)
+
+    def resume(self, options: dict[str, Any]) -> None:
+        """Run what stop() stopped again, with OPTIONS (the settings may have
+        changed meanwhile): the files stopped, and the drops not started."""
+        with self._lock:
+            paths = [r.path for r in self.rows if r.state is State.STOPPED] + self._dropped
+            self._dropped = []
+        if paths:
+            self.submit(list(dict.fromkeys(paths)), options)
 
     def counts(self) -> dict[State, int]:
         counts = dict.fromkeys(State, 0)
@@ -139,18 +273,29 @@ class Runner:
             counts[row.state] += 1
         return counts
 
+    def totals(self) -> Totals:
+        rows = list(self.rows)   # one snapshot: the worker thread appends
+        done = [r for r in rows if r.state is State.DONE and r.result]
+        results = [r.result for r in done if r.result]
+        return Totals(
+            files=len(done),
+            before=sum(r.before for r in results),
+            after=sum(r.after for r in results),
+            dry_run=bool(done) and all(r.dry_run for r in done),
+            finished=sum(r.state in (State.DONE, State.STOPPED) for r in rows),
+            total=len(rows),
+        )
+
     def summary(self) -> str:
         """Totals of the files done, and what is still to do."""
-        done = [r for r in self.rows if r.state is State.DONE and r.result]
+        t = self.totals()
         parts = []
-        if done:
-            before = sum(r.result.before for r in done if r.result)
-            after = sum(r.result.after for r in done if r.result)
-            verb = "would save" if all(r.dry_run for r in done) else "saved"
-            share = f" ({saving(before, after):.1f}%)" if before else ""
-            n = len(done)
-            parts.append(f"{n} file{'s' if n != 1 else ''}: {size_text(before)} → {size_text(after)}, "
-                         f"{verb} {size_text(before - after)}{share}")
+        if t.files:
+            verb = "would save" if t.dry_run else "saved"
+            share = f" ({t.share:.1f}%)" if t.before else ""
+            n = t.files
+            parts.append(f"{n} file{'s' if n != 1 else ''}: {size_text(t.before)} → {size_text(t.after)}, "
+                         f"{verb} {size_text(t.saved)}{share}")
         counts = self.counts()
         todo = [f"{counts[s]} {s.value.lower()}" for s in (State.RUNNING, State.WAITING) if counts[s]]
         return " · ".join(parts + todo)
@@ -171,25 +316,34 @@ class Runner:
         return generation != self._generation
 
     def _run(self, paths: list[str], options: dict[str, Any], generation: int) -> None:
-        if self._stopped(generation):
-            return
+        cancel = Cancel()
+        with self._lock:
+            if self._stopped(generation):
+                self._dropped.extend(paths)   # for resume()
+                return
+            self._cancel = cancel
+        try:
+            self._run_batch(paths, options, cancel)
+        finally:
+            with self._lock:
+                self._cancel = None
+
+    def _run_batch(self, paths: list[str], options: dict[str, Any], cancel: Cancel) -> None:
         with collect() as warnings:   # warnings of this thread: unreadable folders, missing tools
             files, _ = find_images(paths)
             files = self._add(files, bool(options.get("dry_run")))
             results = None
             try:
                 if files:
-                    results = optimize_all(files, progress=self._progress, **options)
+                    results = optimize_all(files, progress=self._progress, cancel=cancel, **options)
             except (ValueError, OSError) as e:
                 warnings.append(str(e))
         for w in warnings:
             self._message(w)
         if results is not None:
             with contextlib.closing(results):
-                for result in results:
+                for result in results:   # when stopped: those that finished first
                     self._update(result.path, state=State.DONE, result=result, step="")
-                    if self._stopped(generation):
-                        break
         with self._lock:   # not done: stopped, or the options were bad
             for path in files:
                 i = self._index.get(path)
@@ -223,6 +377,10 @@ class Runner:
 
     def _progress(self, path: str, step: str | None) -> None:
         if step is not None:
+            with self._lock:
+                i = self._index.get(path)
+                if i is not None and self.rows[i].started is None:
+                    self.rows[i].started = time.monotonic()
             self._update(path, state=State.RUNNING, step=step)
 
     def _update(self, path: str, **fields: Any) -> None:
@@ -269,12 +427,13 @@ def run_options(preset: str | None, controls: dict[str, Any], dry_run: bool) -> 
 
 
 def size_text(n: int) -> str:
-    """N bytes as Finder shows it (decimal units)."""
+    """N bytes, short: decimal units as Finder's, abbreviated to b, k, m, g,
+    t (the list's columns are narrow)."""
     if n < 1000:
-        return f"{n} bytes"
+        return f"{n}b"
     value = float(n)
-    for unit in ("KB", "MB", "GB", "TB"):
+    for unit in "kmgt":
         value /= 1000
-        if value < 1000 or unit == "TB":
+        if value < 1000 or unit == "t":
             break
-    return f"{value:.1f} {unit}" if value < 100 else f"{value:.0f} {unit}"
+    return f"{value:.1f}{unit}" if value < 100 else f"{value:.0f}{unit}"

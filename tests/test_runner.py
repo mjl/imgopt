@@ -6,9 +6,12 @@ import time
 import pytest
 
 from imgopt.gui.runner import (
+    Info,
+    Kind,
     Row,
     Runner,
     State,
+    Totals,
     preset_values,
     presets,
     run_options,
@@ -99,6 +102,55 @@ def test_stop(stubs, tmp_path, runner):
     assert rows[19].state is State.DONE
 
 
+def test_stop_kills_tools(stubs, tmp_path, runner):
+    """Stop doesn't wait for slow tools (max effort): they are terminated,
+    and the files left as they were."""
+    stubs.mp.setenv("STUB_SLEEP_OXIPNG", "60")
+    for i in range(4):
+        (tmp_path / f"{i}.png").write_bytes(b"p" * 1000)
+    runner.submit([str(tmp_path)], {"jobs": 2})
+    deadline = time.monotonic() + 30
+    while len(stubs.calls("oxipng")) < 2 and time.monotonic() < deadline:   # both jobs in oxipng
+        time.sleep(0.01)
+    started = time.monotonic()
+    runner.stop()
+    rows = done(runner)
+    assert time.monotonic() - started < 5
+    assert {r.state for r in rows} == {State.STOPPED}
+    assert all((tmp_path / f"{i}.png").read_bytes() == b"p" * 1000 for i in range(4))
+    assert runner.poll()[1] == []                      # no warnings about failed tools
+
+
+def test_running_started(stubs, images, runner):
+    runner.submit([str(images / "a.png")], {})
+    (row,) = done(runner)
+    assert row.started is not None
+
+
+def test_resume(stubs, tmp_path, runner):
+    """Continue: the files stopped and the drops dropped run again, with the
+    options given then."""
+    stubs.mp.setenv("STUB_SLEEP_OXIPNG", "60")
+    for i in range(3):
+        (tmp_path / f"{i}.png").write_bytes(b"p" * 1000)
+    (tmp_path / "later").mkdir()
+    (tmp_path / "later" / "x.png").write_bytes(b"p" * 1000)
+    runner.submit([str(tmp_path / f"{i}.png") for i in range(3)], {"jobs": 1})
+    runner.submit([str(tmp_path / "later")], {})          # queued: dropped by stop
+    deadline = time.monotonic() + 30
+    while not stubs.calls("oxipng") and time.monotonic() < deadline:
+        time.sleep(0.01)
+    runner.stop()
+    done(runner)
+    assert runner.can_resume()
+    stubs.mp.setenv("STUB_SLEEP_OXIPNG", "0")
+    runner.resume({"dry_run": True})
+    rows = done(runner)
+    assert sorted(r.path.rsplit("/", 1)[1] for r in rows) == ["0.png", "1.png", "2.png", "x.png"]
+    assert all(r.state is State.DONE and r.dry_run for r in rows)
+    assert not runner.can_resume()
+
+
 def test_clear(stubs, images, runner):
     runner.submit([str(images)], {})
     done(runner)
@@ -121,9 +173,53 @@ def test_status_running():
     assert Row("a.png", 100).status == "Waiting"
 
 
+@pytest.mark.parametrize(("row", "badge"), [
+    (Row("a.png", 100), (Kind.WAITING, "", [])),
+    (Row("a.png", 100, State.STOPPED), (Kind.STOPPED, "", [])),
+    (Row("a.png", 100, State.RUNNING, step="trying avif"), (Kind.RUNNING, "", [(Info.STEP, "Trying avif")])),
+    (Row("a.png", 100, State.DONE, result=Result("a.png", 100, 50)), (Kind.OPTIMIZED, "", [])),
+    (Row("a.png", 1000, State.DONE, result=Result("a.png", 1000, 990)), (Kind.OPTIMIZED, "", [])),
+    (Row("a.jpeg", 1000, State.DONE, result=Result("a.jpeg", 1000, 991, "[q72, score 80.1]")),
+     (Kind.NO_GAIN, "", [(Info.NOTE, "q72, score 80.1")])),
+    (Row("a.png", 100, State.DONE, result=Result("a.png", 100, 100), dry_run=True), (Kind.NO_GAIN, "", [(Info.DRY_RUN, "dry run")])),
+    (Row("a.png", 100, State.DONE, result=Result("a.png", 100, 100, ok=False)), (Kind.FAILED, "", [])),
+    (Row("a.png", 100, State.DONE, result=Result("a.png", 100, 50, converted="a.webp"), dry_run=True),
+     (Kind.CONVERTED, "", [(Info.FORMAT, "PNG → WEBP"), (Info.TRASHED, "original in Trash"),
+                          (Info.DRY_RUN, "dry run")])),
+    (Row("a.png", 100, State.DONE, result=Result("a.png", 100, 50, kept=90, converted="a.jpg", copies=["a.avif"])),
+     (Kind.CONVERTED, "", [(Info.FORMAT, "PNG → JPG"), (Info.KEPT, "original kept"),
+                          (Info.COPIES, "also AVIF")])),
+])
+def test_badge(row, badge):
+    assert row.badge == badge
+
+
+def test_short_warnings():
+    result = Result("/p/img/a.png", 100, 90, warnings=["/p/img/a.webp exists, not overwriting (would be 80 bytes)"])
+    row = Row("/p/img/a.png", 100, State.DONE, result=result)
+    assert row.short_warnings == ["a.webp exists, not overwriting (80b)"]
+    assert row.warnings == result.warnings                 # the tooltip: in full
+
+
+def test_totals(runner):
+    assert runner.totals() == Totals(0, 0, 0, False, 0, 0)
+    runner.rows = [
+        Row("a.png", 1000, State.DONE, result=Result("a.png", 1000, 600), dry_run=True),
+        Row("b.png", 500, State.DONE, result=Result("b.png", 500, 400), dry_run=True),
+        Row("c.png", 300, State.STOPPED),
+        Row("d.png", 300),
+    ]
+    t = runner.totals()
+    assert t == Totals(files=2, before=1500, after=1000, dry_run=True, finished=3, total=4)
+    assert t.saved == 500 and t.share == pytest.approx(100 / 3)
+    assert runner.summary() == "2 files: 1.5k → 1.0k, would save 500b (33.3%) · 1 waiting"
+    runner.rows[1].dry_run = False
+    assert not runner.totals().dry_run
+
+
 @pytest.mark.parametrize(("n", "text"), [
-    (0, "0 bytes"), (999, "999 bytes"), (1000, "1.0 KB"), (91_300, "91.3 KB"), (123_456, "123 KB"),
-    (4_200_000, "4.2 MB"), (5 * 10**15, "5000 TB"),
+    (0, "0b"), (999, "999b"), (1000, "1.0k"), (91_300, "91.3k"), (123_456, "123k"),
+    (4_200_000, "4.2m"), (5 * 10**15, "5000t"),
 ])
 def test_size_text(n, text):
     assert size_text(n) == text

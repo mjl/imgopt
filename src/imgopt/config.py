@@ -179,7 +179,13 @@ class Resolved:
         return {k.replace("-", "_"): list(v) if isinstance(v, tuple) else v for k, v in self._parsed().items()}
 
     def jobs(self) -> int:
-        return self.values["jobs"] or os.cpu_count() or 4
+        if self.values["jobs"]:
+            return self.values["jobs"]
+        cores = os.cpu_count() or 4
+        # --max: the tools at their slowest settings (oxipng, zopfli, the
+        # encoders) use several threads each; a job per core would swamp the
+        # machine
+        return max(1, cores // 2) if self.values["max"] else cores
 
     def show(self) -> str:
         """The settings in force as config-file TOML, each commented with

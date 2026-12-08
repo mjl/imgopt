@@ -17,6 +17,7 @@ Warnings go to the "imgopt" logger, and to each Result's warnings.
 import contextlib
 import errno
 import os
+import threading
 from collections.abc import Collection, Generator, Iterable
 from pathlib import Path
 from typing import Any, Literal, TypeAlias, TypedDict, Unpack
@@ -107,8 +108,8 @@ def optimize(path: PathLike, **options: Unpack[Options]) -> Result:
     return result
 
 
-def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
-                 progress: Progress | None = None, **options: Unpack[Options]) -> Generator[Result, None, None]:
+def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None, progress: Progress | None = None,
+                 cancel: threading.Event | None = None, **options: Unpack[Options]) -> Generator[Result, None, None]:
     """Optimize image files, and the images in folders, in place and in
     parallel, as the imgopt command does. Files are processed as the
     returned iterator is consumed: use list() to get all results at once.
@@ -116,11 +117,15 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
     Args:
         paths: Files and folders. Folders are searched recursively,
             skipping symlinks, .git, node_modules and .Trash.
-        jobs: Parallel jobs (default: CPU count).
+        jobs: Parallel jobs (default: CPU count, half that with max).
         progress: Called with (path, step) as a file moves on, e.g.
             "optimizing", "trying avif", and with (path, None) when it is
             done. It is called from the worker threads, so it must be
             thread-safe, and quick.
+        cancel: Stops the run from another thread when set, like leaving
+            the loop, while the loop goes on to its end; use a
+            Cancel to also stop the image tools running at once instead of
+            letting them finish (with max effort, minutes).
         **options: See Options, as for optimize().
 
     Returns:
@@ -147,14 +152,17 @@ def optimize_all(paths: Iterable[PathLike], *, jobs: int | None = None,
             raise FileNotFoundError(errno.ENOENT, "no such file or directory", name)
     files, _ = find_images(names)
     warn_missing()
-    return _results(files, settings, jobs, progress)
+    return _results(files, settings, jobs, progress, cancel)
 
 
-def _results(files: list[str], settings: Settings, jobs: int, progress: Progress | None) -> Generator[Result, None, None]:
+def _results(files: list[str], settings: Settings, jobs: int, progress: Progress | None,
+             cancel: threading.Event | None) -> Generator[Result, None, None]:
     # closing(): when the caller stops early, close process_all right away
     # (cancelling the files not started), not whenever it is collected
-    with contextlib.closing(process_all(files, settings, jobs, progress)) as results:
+    with contextlib.closing(process_all(files, settings, jobs, progress, cancel)) as results:
         for name, result in results:
+            if result is None and cancel is not None and cancel.is_set():
+                continue   # stopped: not yielded, as when leaving the loop
             yield result or Result(name, 0, 0)   # None: an empty file
 
 

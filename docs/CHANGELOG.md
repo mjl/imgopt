@@ -3,8 +3,12 @@
 ## Unreleased
 
 - Add: `-Q N`, `--perception-quality N`: each lossy encode uses the lowest quality whose result reaches SSIMULACRA2 score N against the source; formats in `-b` are compared at equal visual quality. Config key `perception-quality`, API `perception_quality`; the app's quality slider can set it ("Visual quality").
+- Add: API `optimize_all(..., cancel=...)` stops a run from another thread; with `imgopt.Cancel()` the running image tools are terminated at once.
+- Change: with `-m`/max effort the default number of parallel jobs is half the CPU count: its tools use several threads each.
+- Fix: the app's Stop button waited for the files being processed to finish (minutes with Max effort); it now stops their tools at once. Working files show how long they have been at it. After a stop the button turns into Continue: it runs the stopped files again with the settings as they are then.
 - Change: `--check-tools` also checks `djxl` (needed to score JPEG XL with `-Q`).
 - Change: new dependencies numpy and scipy (SSIMULACRA2 scoring for `-Q`).
+- Change: the app's window is redesigned and larger: a banner with the total saved and a savings ring, the controls on cards (a Quality menu — Lossless, Encoder quality, Visual quality — replaces the Lossy checkbox), a drop zone when the list is empty, thumbnails, a bar for the saving and a coloured badge for each file's status, a progress bar, and a Dock badge with the files left. View → Make Text Bigger/Smaller (⌘+, ⌘−, ⌘0) zooms the list.
 
 ## 1.0 — 2026-11-26
 

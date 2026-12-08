@@ -148,3 +148,15 @@ def test_options():
     options = resolve(cfg, "web", {"quality": 60}).options()
     assert options["best"] == ["avif", "webp", "png", "jpg", "gif"] and "exclude" not in options
     assert options["max"] and options["quality"] == 60 and options["keep_meta"] is False
+
+
+@pytest.mark.parametrize(("given", "cores", "jobs"), [
+    ({}, 8, 8),
+    ({"max": True}, 8, 4),
+    ({"max": True}, 1, 1),
+    ({"max": True, "jobs": 6}, 8, 6),   # given: as given
+])
+def test_jobs(monkeypatch, given, cores, jobs):
+    """--max halves the default jobs: its tools use several threads each."""
+    monkeypatch.setattr("os.cpu_count", lambda: cores)
+    assert resolve(Config(Path("none")), None, given).jobs() == jobs

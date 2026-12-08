@@ -7,5 +7,6 @@ __version__ = "1.0.20261126"
 
 from imgopt.api import Options, optimize, optimize_all
 from imgopt.report import Result
+from imgopt.tools import Cancel
 
-__all__ = ["Options", "Result", "__version__", "optimize", "optimize_all"]
+__all__ = ["Cancel", "Options", "Result", "__version__", "optimize", "optimize_all"]

@@ -63,7 +63,7 @@ A file is only replaced if the result is smaller. Symlinks are not followed;
   -d, --keep-dates      keep modification dates (converted copies get the
                         original's)
   -n, --dry-run         only report what would be saved
-  -j, --jobs N          parallel jobs (default: CPU count)
+  -j, --jobs N          parallel jobs (default: CPU count, half with -m)
       --install-tools   install/upgrade all tools via MacPorts or Homebrew
                         (whichever is found); without either, list them
       --check-tools     show which tools are installed, versions and paths

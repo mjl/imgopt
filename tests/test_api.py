@@ -162,7 +162,7 @@ def test_leaving_the_loop_drops_pending_files(stubs, tmp_path):
 
 
 def test_public_names():
-    assert imgopt.__all__ == ["Options", "Result", "__version__", "optimize", "optimize_all"]
+    assert imgopt.__all__ == ["Cancel", "Options", "Result", "__version__", "optimize", "optimize_all"]
 
 
 def test_format_names():

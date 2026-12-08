@@ -14,16 +14,15 @@ from AppKit import (
     NSBitmapImageFileTypePNG,
     NSBitmapImageRep,
     NSColor,
-    NSCompositingOperationSourceAtop,
     NSDeviceRGBColorSpace,
     NSFontWeightSemibold,
     NSGradient,
     NSGraphicsContext,
     NSImage,
-    NSImageSymbolConfiguration,
-    NSRectFillUsingOperation,
 )
 from Foundation import NSMakeRect
+
+from imgopt.gui.views import BLUE_DEEP, BLUE_LIGHT, srgb, symbol, tinted
 
 SYMBOL = "photo.on.rectangle.angled"   # SF Symbols, macOS 11+
 
@@ -35,27 +34,15 @@ def draw(size: float) -> None:
     body = NSMakeRect(inset, inset, size - 2 * inset, size - 2 * inset)
     radius = body.size.width * 0.225
     path = NSBezierPath.bezierPathWithRoundedRect_xRadius_yRadius_(body, radius, radius)
-    top = NSColor.colorWithSRGBRed_green_blue_alpha_(0.33, 0.68, 0.98, 1)
-    bottom = NSColor.colorWithSRGBRed_green_blue_alpha_(0.13, 0.38, 0.80, 1)
-    NSGradient.alloc().initWithStartingColor_endingColor_(bottom, top).drawInBezierPath_angle_(path, 90)
+    NSGradient.alloc().initWithStartingColor_endingColor_(srgb(BLUE_DEEP), srgb(BLUE_LIGHT)).drawInBezierPath_angle_(path, 90)
 
-    symbol = NSImage.imageWithSystemSymbolName_accessibilityDescription_(SYMBOL, None)
-    if symbol is None:
+    image = symbol(SYMBOL, size * 0.4, NSFontWeightSemibold)
+    if image is None:
         return
-    config = NSImageSymbolConfiguration.configurationWithPointSize_weight_(size * 0.4, NSFontWeightSemibold)
-    symbol = symbol.imageWithSymbolConfiguration_(config)
-    w, h = symbol.size()
+    w, h = image.size()
     scale = min(body.size.width * 0.58 / w, body.size.height * 0.58 / h)
     w, h = w * scale, h * scale
-    rect = NSMakeRect((size - w) / 2, (size - h) / 2, w, h)
-
-    def white(dest):   # the symbol is a template (black); paint it white
-        symbol.drawInRect_(dest)
-        NSColor.whiteColor().set()
-        NSRectFillUsingOperation(dest, NSCompositingOperationSourceAtop)
-        return True
-
-    NSImage.imageWithSize_flipped_drawingHandler_((w, h), False, white).drawInRect_(rect)
+    tinted(image, NSColor.whiteColor()).drawInRect_(NSMakeRect((size - w) / 2, (size - h) / 2, w, h))
 
 
 def image(size: float = 512) -> NSImage:

@@ -3,10 +3,14 @@
 
 """Finding and running the external image tools."""
 
+import contextlib
 import functools
 import os
 import shutil
 import signal
+import threading
+from collections.abc import Iterator
+from contextvars import ContextVar
 from pathlib import Path
 from typing import TypeAlias
 
@@ -17,6 +21,45 @@ from imgopt.report import warn
 EXTRA_PATH: tuple[str, ...] = ("/opt/local/bin", "/opt/local/sbin", "/opt/homebrew/bin", "/usr/local/bin")
 
 Arg: TypeAlias = str | int | Path   # a tool's command-line argument
+
+
+class Cancelled(Exception):
+    """run() was stopped: its Cancel is set."""
+
+
+class Cancel(threading.Event):
+    """An Event that, when set, also stops the tools running for it at once
+    (SIGTERM), instead of letting them finish: what they write is only ever a
+    temporary file. A run() under cancelled_by(it) then raises Cancelled.
+    The command line doesn't need this: Ctrl-C reaches the tools itself."""
+
+    def set(self) -> None:
+        super().set()
+        with _lock:
+            for pid, cancel in _running.items():
+                if cancel is self:
+                    _kill(pid)
+
+
+_cancel: ContextVar[threading.Event | None] = ContextVar("imgopt_cancel", default=None)
+_running: dict[int, threading.Event] = {}   # tool processes, by the Event that stops them
+_lock = threading.Lock()
+
+
+@contextlib.contextmanager
+def cancelled_by(cancel: threading.Event | None) -> Iterator[None]:
+    """Let CANCEL stop the tools run in this thread inside the with block:
+    run() raises Cancelled once it is set, and a Cancel also terminates them."""
+    token = _cancel.set(cancel)
+    try:
+        yield
+    finally:
+        _cancel.reset(token)
+
+
+def _kill(pid: int) -> None:
+    with contextlib.suppress(ProcessLookupError):
+        os.kill(pid, signal.SIGTERM)
 
 
 def search_path() -> str:
@@ -41,7 +84,10 @@ def warn_missing() -> None:
 
 def run(name: str, *args: Arg, stdout: Path | None = None) -> bool:
     """Run tool NAME quietly (output to STDOUT if given). True if it exists and
-    exited 0."""
+    exited 0. Raises Cancelled when stopped (see cancelled_by)."""
+    cancel = _cancel.get()
+    if cancel is not None and cancel.is_set():
+        raise Cancelled
     exe = which(name)
     if exe is None:
         return False
@@ -61,7 +107,21 @@ def run(name: str, *args: Arg, stdout: Path | None = None) -> bool:
         pid = os.posix_spawn(exe, cmd, env, file_actions=actions, setsigdef=(signal.SIGPIPE, signal.SIGXFSZ))
     except OSError:
         return False
-    return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    if cancel is None:
+        return os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0
+    with _lock:
+        _running[pid] = cancel
+        if cancel.is_set():   # set before the process was registered
+            _kill(pid)
+    # Wait without reaping, unregister, then reap: Cancel.set() must not kill
+    # a pid that was reaped and reused by another process meanwhile
+    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+    with _lock:
+        del _running[pid]
+    status = os.waitpid(pid, 0)[1]
+    if cancel.is_set():
+        raise Cancelled
+    return os.waitstatus_to_exitcode(status) == 0
 
 
 def _arg(a: Arg) -> str:

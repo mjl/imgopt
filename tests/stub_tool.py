@@ -3,11 +3,13 @@
 
 """Stand-in for the image tools. Installed under each tool's name; logs its
 arguments to $STUB_LOG and "optimizes" by truncating the input to
-$STUB_RATIO_<TOOL> of its size (default 0.9). A ratio of "fail" exits 1."""
+$STUB_RATIO_<TOOL> of its size (default 0.9). A ratio of "fail" exits 1.
+$STUB_SLEEP_<TOOL> seconds: sleep first, as a slow tool."""
 
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 
@@ -20,6 +22,7 @@ def main() -> int:
     args = sys.argv[1:]
     with open(os.environ["STUB_LOG"], "a") as log:
         log.write(json.dumps([tool, *args]) + "\n")
+    time.sleep(float(os.environ.get(f"STUB_SLEEP_{tool.upper()}", "0")))
     ratio = os.environ.get(f"STUB_RATIO_{tool.upper()}", "0.9")
     if ratio == "fail":
         return 1
