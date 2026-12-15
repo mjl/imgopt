@@ -114,11 +114,23 @@ def run(name: str, *args: Arg, stdout: Path | None = None) -> bool:
         if cancel.is_set():   # set before the process was registered
             _kill(pid)
     # Wait without reaping, unregister, then reap: Cancel.set() must not kill
-    # a pid that was reaped and reused by another process meanwhile
-    os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
-    with _lock:
-        del _running[pid]
-    status = os.waitpid(pid, 0)[1]
+    # a pid that was reaped and reused by another process meanwhile.
+    # os.waitid is missing on macOS before Python 3.13; there we reap first,
+    # then unregister. That leaves a race: between waitpid() returning and
+    # the del below, the pid is free, and if the OS reused it for an
+    # unrelated process and Cancel.set() ran in that window, the unrelated
+    # process would get SIGTERM. macOS hands out pids sequentially, so reuse
+    # within microseconds would need a full pid wraparound: will not happen
+    # in real life, risk accepted.
+    if hasattr(os, "waitid"):
+        os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT)
+        with _lock:
+            del _running[pid]
+        status = os.waitpid(pid, 0)[1]
+    else:
+        status = os.waitpid(pid, 0)[1]
+        with _lock:
+            del _running[pid]
     if cancel.is_set():
         raise Cancelled
     return os.waitstatus_to_exitcode(status) == 0
