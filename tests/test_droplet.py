@@ -73,10 +73,15 @@ def test_make_app(tmp_path, capsys):
     with open(app / "Contents/Info.plist", "rb") as f:
         info = plistlib.load(f)
     assert info["CFBundleName"] == "Optimizer" and info["CFBundleExecutable"] == "imgopt"
+    assert info["CFBundleIdentifier"] == launcher.BUNDLE_ID
     assert "public.folder" in info["CFBundleDocumentTypes"][0]["LSItemContentTypes"]
     exe = app / "Contents/MacOS/imgopt"
     assert os.access(exe, os.X_OK)
-    assert f"exec {shlex.quote(sys.executable)} -m imgopt.gui" in exe.read_text()
+    python = launcher.framework_python()
+    if python is None:
+        assert f"exec {shlex.quote(sys.executable)} -m imgopt.gui" in exe.read_text()
+    else:
+        assert (app / "Contents/MacOS/python").readlink() == python
     assert (app / "Contents/Resources/imgopt.icns").read_bytes()[:4] == b"icns"
     assert main(["--make-app", str(app)]) == 1
     assert "exists, not overwriting" in capsys.readouterr().err
@@ -87,6 +92,20 @@ def test_make_app_errors(tmp_path, capsys, argv):
     assert main(["--make-app", str(tmp_path / "Optimizer"), *argv]) == 2
     assert "--make-app takes no other options" in capsys.readouterr().err
     assert not (tmp_path / "Optimizer.app").exists()
+
+
+@pytest.mark.skipif(launcher.framework_python() is None, reason="needs a framework build of Python")
+def test_app_bundle(tmp_path, monkeypatch):
+    """The app's process has the app's bundle, not Python.app's, and runs
+    this Python (with its packages, a venv's say)."""
+    monkeypatch.setattr(launcher.icon, "write_icns", lambda path: None)   # not needed here
+    app = launcher.make(tmp_path / "Optimizer")
+    exe = app / "Contents/MacOS/imgopt"
+    probe = ("-c 'import sys; from Foundation import NSBundle; b = NSBundle.mainBundle(); "
+             "print(b.bundleIdentifier(), b.bundlePath(), sys.prefix)'")
+    exe.write_text(launcher.script(tmp_path / "app.log", bundled=True).replace("-m imgopt.gui", probe))
+    subprocess.run([str(exe)], check=True)
+    assert (tmp_path / "app.log").read_text().split() == [launcher.BUNDLE_ID, str(app), sys.prefix]
 
 
 @pytest.mark.parametrize(("xdg", "at_start", "expected"), [

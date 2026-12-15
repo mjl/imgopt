@@ -236,8 +236,8 @@ def main(argv: list[str] | None = None) -> int:
 
 def _name_app() -> None:
     """Show imgopt, not Python, as the menu bar's app name: the process is
-    python (also when started from the app made by --make-app, whose
-    executable is a script running python), so its bundle is Python's."""
+    python, so its bundle is Python's (unless started from the app made by
+    --make-app, which has its own: see launcher.framework_python)."""
     info = NSBundle.mainBundle().infoDictionary()
     try:
         info["CFBundleName"] = NAME
@@ -562,7 +562,9 @@ class Controller(NSObject):
         logo = _size(_auto(NSImageView.imageViewWithImage_(icon.image())), 84, 84)
         title = _label(NAME, rounded(36, NSFontWeightBold), white())
         tagline = _label(TAGLINE, NSFont.systemFontOfSize_weight_(16, NSFontWeightMedium), white(0.8))
-        name = _stack([title, tagline], vertical=True, spacing=0)
+        version = _label(f"Version {__version__}", NSFont.systemFontOfSize_(12), white(0.6))
+        name = _stack([title, tagline, version], vertical=True, spacing=0)
+        name.setCustomSpacing_afterView_(4, tagline)
 
         self.ring = _size(_auto(SavingsRing.alloc().initWithFrame_(NSMakeRect(0, 0, 92, 92))), 92, 92)
         self.big = _label("", rounded(32, NSFontWeightBold, digits=True), white())
@@ -654,9 +656,10 @@ class Controller(NSObject):
         self.progress.setMaxValue_(1)
         self.clear_button = _button("Clear", "checkmark.circle", self, "clear:")
         self.clear_button.setToolTip_("Remove finished files from the list")
-        # Stop while running, Continue after: the stopped files again, with
-        # the settings as they are then (changed if it took too long)
-        self.stop_button = _button("Stop", "stop.fill", self, "stopOrContinue:")
+        # Stop while running; after: Continue, the stopped files again, or
+        # else Redo, the files done again; both with the settings as they
+        # are then (changed if it took too long, or to try others)
+        self.stop_button = _button("Stop", "stop.fill", self, "stopOrRerun:")
         footer = _stack([add, self.footer, self.progress, self.clear_button, self.stop_button], spacing=14)
         separator = _auto(Separator.alloc().initWithFrame_(NSMakeRect(0, 0, 100, 1)))
         separator.setBoxType_(NSBoxSeparator)
@@ -810,12 +813,15 @@ class Controller(NSObject):
 
     # actions
 
-    def stopOrContinue_(self, sender):
+    def stopOrRerun_(self, sender):
         if self.runner.running:
             self.runner.stop()
             return
         if (options := self._options()) is not None:
-            self.runner.resume(options)
+            if self.runner.can_resume():
+                self.runner.resume(options)
+            else:
+                self.runner.redo(options)
             self.update()
 
     def clear_(self, sender):
@@ -832,7 +838,7 @@ class Controller(NSObject):
             indexes = [clicked]
         else:
             indexes = [i for i in range(len(self.order)) if selected.containsIndex_(i)]
-        paths = [_current_path(self.runner.rows[self.order[i]]) for i in indexes]
+        paths = [self.runner.rows[self.order[i]].current for i in indexes]
         urls = [NSURL.fileURLWithPath_(p) for p in paths if os.path.exists(p)]
         if urls:
             NSWorkspace.sharedWorkspace().activateFileViewerSelectingURLs_(urls)
@@ -899,7 +905,7 @@ class Controller(NSObject):
         made = set(self.thumbs.poll())
         if made:
             rows = self.runner.rows
-            self._reload_rows([i for i, r in enumerate(self.order) if _current_path(rows[r]) in made], range(1))
+            self._reload_rows([i for i, r in enumerate(self.order) if rows[r].current in made], range(1))
 
     @objc.python_method
     def _thumbnail(self, path: str) -> NSImage:
@@ -936,7 +942,7 @@ class Controller(NSObject):
         empty = not self.runner.rows
         self.drop_zone.setHidden_(not empty)
         self.scroll.setHidden_(empty)
-        self._stop_or_continue(running)
+        self._stop_or_rerun(running)
         t = self.runner.totals()
         self._show_totals(t)
         text = _progress_text(t, self.runner.counts())
@@ -953,15 +959,21 @@ class Controller(NSObject):
         self.was_running = running
 
     @objc.python_method
-    def _stop_or_continue(self, running: bool) -> None:
+    def _stop_or_rerun(self, running: bool) -> None:
         resume = not running and self.runner.can_resume()
-        title = "Continue" if resume else "Stop"
+        redo = not running and not resume and self.runner.can_redo()
+        if resume:
+            title, image, tip = "Continue", "play.fill", "Go on with the stopped files, with the settings as they are now"
+        elif redo:
+            title, image, tip = ("Redo", "arrow.clockwise",
+                                 "Optimize the files again, as they are now, with the settings as they are now")
+        else:
+            title, image, tip = "Stop", "stop.fill", "Stop; Continue goes on later"
         if self.stop_button.title() != title:
             self.stop_button.setTitle_(title)
-            self.stop_button.setImage_(symbol("play.fill" if resume else "stop.fill", TEXT))
-            self.stop_button.setToolTip_("Go on with the stopped files, with the settings as they are now"
-                                         if resume else "Stop; Continue goes on later")
-        self.stop_button.setEnabled_(running or resume)
+            self.stop_button.setImage_(symbol(image, TEXT))
+            self.stop_button.setToolTip_(tip)
+        self.stop_button.setEnabled_(running or resume or redo)
 
     @objc.python_method
     def _show_totals(self, t: Totals) -> None:
@@ -1020,7 +1032,7 @@ class Controller(NSObject):
         label = cell.textField()
         match ident:
             case "file":
-                path = _current_path(row)
+                path = row.current
                 cell.thumb.image = self._thumbnail(path)
                 cell.thumb.scale = s
                 cell.thumb.setNeedsDisplay_(True)
@@ -1129,13 +1141,6 @@ def _new_cell(ident: str) -> Cell:
     else:
         label.setAlignment_(NSTextAlignmentRight)
     return cell
-
-
-def _current_path(row: Row) -> str:
-    """ROW's file now: the converted copy if there is one (the original may
-    be in the Trash)."""
-    r = row.result
-    return r.converted if r and r.converted and os.path.exists(r.converted) else row.path
 
 
 def _elapsed(seconds: float) -> str:

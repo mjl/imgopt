@@ -10,6 +10,10 @@
 - Change: new dependencies numpy and scipy (SSIMULACRA2 scoring for `-Q`).
 - Change: the app's window is redesigned and larger: a banner with the total saved and a savings ring, the controls on cards (a Quality menu — Lossless, Encoder quality, Visual quality — replaces the Lossy checkbox), a drop zone when the list is empty, thumbnails, a bar for the saving and a coloured badge for each file's status, a progress bar, and a Dock badge with the files left. View → Make Text Bigger/Smaller (⌘+, ⌘−, ⌘0) zooms the list.
 
+- Add: the app's Stop button turns into Redo when the files are done: it runs them again, as they are now, with the settings as they are then. Lossy settings compress again what was compressed already. A converted file runs its original if that was kept; else its converted copy, unless that is WebP, AVIF or JPEG XL, which imgopt doesn't take.
+- Add: the app's window shows the version under the tagline.
+- Change: the app made by `--make-app` has its own bundle identifier, `at.laubach.imgopt`, instead of Python's `org.python.python` (Dock, privacy permissions); its `Contents/MacOS/python` links to the Python.app of framework builds of Python. Make the app again to get it.
+
 ## 1.0 — 2026-11-26
 
 - Add: `--make-app`, a macOS app with a window to drop images on; shows each file's result as it finishes.

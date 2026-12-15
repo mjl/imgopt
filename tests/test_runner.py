@@ -151,6 +151,47 @@ def test_resume(stubs, tmp_path, runner):
     assert not runner.can_resume()
 
 
+def test_redo(stubs, images, runner):
+    """Redo: the files done run again, as they are now, with the options
+    given then. A converted file's original runs if it was kept; else
+    nothing does when imgopt doesn't take the converted copy's format."""
+    runner.submit([str(images / "c.gif"), str(images / "d.svg")], {})
+    done(runner)
+    stubs.ratio("cwebp", "0.5")
+    runner.submit([str(images / "a.png")], {"best": ["webp"], "replace": True})   # original to the Trash
+    (images / "e.png").write_bytes((images / "a.png").read_bytes())
+    runner.submit([str(images / "e.png")], {"best": ["webp"]})                    # original kept
+    rows = done(runner)
+    assert not runner.can_resume() and runner.can_redo()
+    a, e = (next(r for r in rows if r.path.endswith(n)) for n in ("a.png", "e.png"))
+    assert a.result.converted and e.result.converted and e.result.kept
+    runner.redo({"dry_run": True})
+    rows = done(runner)
+    redone = sorted(r.path.rsplit("/", 1)[1] for r in rows if r.dry_run)
+    assert redone == ["c.gif", "d.svg", "e.png"]
+    assert a in rows and not a.dry_run   # untouched
+    assert all(r.state is State.DONE for r in rows)
+
+
+def test_redo_converted_copy(stubs, images, runner):
+    """With the original gone, a converted copy that imgopt takes runs, and
+    the row moves to it; one with a row of its own runs once, in that row."""
+    for name, copy in (("x.png", "x.gif"), ("y.png", "y.jpg")):
+        runner.rows.append(Row(str(images / name), 100, State.DONE,
+                               result=Result(str(images / name), 100, 50, converted=str(images / copy))))
+        runner._index[str(images / name)] = len(runner.rows) - 1
+    (images / "x.gif").write_bytes(b"GIF89a" + b"g" * 94)
+    (images / "y.jpg").write_bytes((images / "b.jpg").read_bytes())
+    runner.submit([str(images / "y.jpg")], {})
+    done(runner)
+    runner.redo({"dry_run": True})
+    rows = done(runner)
+    assert [r.path.rsplit("/", 1)[1] for r in rows] == ["x.gif", "y.png", "y.jpg"]
+    assert [r.dry_run for r in rows] == [True, False, True]
+    assert runner._index == {r.path: i for i, r in enumerate(rows)}
+    assert rows[0].before == 100
+
+
 def test_clear(stubs, images, runner):
     runner.submit([str(images)], {})
     done(runner)

@@ -18,7 +18,7 @@ from typing import Any
 
 from imgopt.api import optimize_all
 from imgopt.config import load, resolve
-from imgopt.files import find_images
+from imgopt.files import IMAGE_EXTS, find_images
 from imgopt.report import Result, collect, saving
 from imgopt.settings import file_type
 from imgopt.tools import Cancel
@@ -88,6 +88,13 @@ class Row:
         """Percent saved, when done."""
         r = self.result
         return saving(r.before, r.after) if r and r.before else None
+
+    @property
+    def current(self) -> str:
+        """The file now: the converted copy if there is one (the original
+        may be in the Trash)."""
+        r = self.result
+        return r.converted if r and r.converted and os.path.exists(r.converted) else self.path
 
     @property
     def warnings(self) -> list[str]:
@@ -266,6 +273,43 @@ class Runner:
             self._dropped = []
         if paths:
             self.submit(list(dict.fromkeys(paths)), options)
+
+    def _redoable(self) -> list[tuple[int, str]]:
+        """The rows done that can run again, and the file each runs, as it is
+        now: the row's file if it is still there (also a converted one's
+        original, kept: with the formats tried, that converts it again), or
+        else its converted copy, if imgopt takes that format (not WebP,
+        AVIF, JPEG XL) and it has no row of its own. Lock held."""
+        todo = []
+        for i, row in enumerate(self.rows):
+            if row.state is not State.DONE:
+                continue
+            if os.path.exists(row.path):
+                todo.append((i, row.path))
+            elif ((current := row.current) != row.path and current not in self._index
+                  and os.path.splitext(current)[1].lower() in IMAGE_EXTS):
+                todo.append((i, current))
+        return todo
+
+    def can_redo(self) -> bool:
+        with self._lock:
+            return bool(self._redoable())
+
+    def redo(self, options: dict[str, Any]) -> None:
+        """Run the files done again (see _redoable), with OPTIONS (the
+        settings may have changed meanwhile). They run as they are now, the
+        results of the run before: lossy settings compress again what was
+        compressed already. A row running its converted copy moves to it."""
+        with self._lock:
+            todo = self._redoable()
+            for i, path in todo:
+                row = self.rows[i]
+                if path != row.path:
+                    del self._index[row.path]
+                    self._index[path] = i
+                    row.path = path
+        if todo:
+            self.submit([path for _, path in todo], options)
 
     def counts(self) -> dict[State, int]:
         counts = dict.fromkeys(State, 0)
