@@ -3,7 +3,7 @@
 
 """imgopt — ImageOptim-style image optimizer built on current command-line tools."""
 
-__version__ = "1.1.20261213"
+__version__ = "1.1.20261215"
 
 from imgopt.api import Options, optimize, optimize_all
 from imgopt.report import Result
